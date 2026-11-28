@@ -42,7 +42,7 @@ export interface SidebarProps {
   setActiveTab: (tab: string) => void;
   inventorySubTab?: InventorySubTabKey;
   onSelectInventorySubTab?: (subTab: InventorySubTabKey) => void;
-  lowStockCount: number;
+  lowStockCount?: number;
   pendingInboundCount?: number;
   currentUser?: AppUser | null;
   users?: AppUser[];
@@ -63,7 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setActiveTab,
   inventorySubTab = 'items',
   onSelectInventorySubTab,
-  lowStockCount,
+  lowStockCount = 0,
   pendingInboundCount = 0,
   currentUser,
   onRequestLogin,
@@ -90,6 +90,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setIsInventoryExpanded(true);
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!isCollapsedDesktop) {
+      setIsInventoryFlyoutOpen(false);
+    }
+  }, [isCollapsedDesktop]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -124,42 +130,58 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const inventorySubItems: Array<{
     id: InventorySubTabKey;
     label: string;
+    title: string;
     icon: React.ComponentType<{ className?: string }>;
-    badgeCount?: number;
-    badgeClass?: string;
   }> = [
     {
       id: 'items',
       label: 'کالاها و موجودی',
+      title:
+        lowStockCount > 0
+          ? `کالاها و موجودی (${toPersianDigits(lowStockCount)} قلم رو به اتمام یا ناموجود)`
+          : 'کالاها و موجودی',
       icon: Boxes,
-      badgeCount: lowStockCount > 0 ? lowStockCount : undefined,
-      badgeClass: 'bg-amber-500 text-white',
     },
     {
       id: 'inbound-receipts',
       label: 'حواله‌های ورود کالا',
+      title:
+        pendingInboundCount > 0
+          ? `حواله‌های ورود کالا (${toPersianDigits(pendingInboundCount)} حواله منتظر شمارش)`
+          : 'حواله‌های ورود کالا',
       icon: ArrowDownRight,
-      badgeCount: pendingInboundCount > 0 ? pendingInboundCount : undefined,
-      badgeClass: 'bg-rose-500 text-white',
     },
     {
       id: 'exit-slips',
       label: 'برگه‌های خروج انبار',
+      title: 'برگه‌های خروج انبار',
       icon: Truck,
     },
     {
       id: 'direct-transfers',
-      label: 'امانی و تعمیرات (بدون فاکتور)',
+      label: 'امانی و تعمیرات',
+      title: 'امانی و تعمیرات (بدون فاکتور)',
       icon: ArrowRightLeft,
     },
     {
       id: 'movements',
       label: 'گردش و کاردکس انبار',
+      title: 'گردش و کاردکس انبار',
       icon: History,
     },
   ];
 
-  const totalInventoryAlerts = lowStockCount + pendingInboundCount;
+  const inventoryTooltipParts: string[] = [];
+  if (lowStockCount > 0) {
+    inventoryTooltipParts.push(`کمبود موجودی: ${toPersianDigits(lowStockCount)} کالا`);
+  }
+  if (pendingInboundCount > 0) {
+    inventoryTooltipParts.push(`ورودی منتظر شمارش: ${toPersianDigits(pendingInboundCount)}`);
+  }
+  const inventoryTooltip =
+    inventoryTooltipParts.length > 0
+      ? `مدیریت انبار و کالا (${inventoryTooltipParts.join(' • ')})`
+      : 'مدیریت انبار و کالا';
 
   const navSections = [
     {
@@ -168,9 +190,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           id: 'dashboard',
           label: 'پیشخوان و داشبورد',
+          title: 'پیشخوان و داشبورد',
           icon: LayoutDashboard,
           enabled: isTabPermitted('dashboard', currentUser, safeSettings),
-          badgeCount: undefined as number | undefined,
           onClick: () => {
             setActiveTab('dashboard');
             onCloseMobile();
@@ -179,9 +201,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           id: 'invoices',
           label: 'لیست و مدیریت فاکتورها',
+          title: 'لیست و مدیریت فاکتورها',
           icon: ReceiptText,
           enabled: isTabPermitted('invoices', currentUser, safeSettings),
-          badgeCount: undefined as number | undefined,
           onClick: () => {
             setActiveTab('invoices');
             onCloseMobile();
@@ -190,9 +212,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           id: 'purchases',
           label: 'فاکتورهای خرید کالا',
+          title: 'فاکتورهای خرید کالا',
           icon: ShoppingCart,
           enabled: isTabPermitted('purchases', currentUser, safeSettings),
-          badgeCount: undefined as number | undefined,
           onClick: () => {
             setActiveTab('purchases');
             onCloseMobile();
@@ -201,9 +223,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           id: 'inventory',
           label: 'مدیریت انبار و کالا',
+          title: inventoryTooltip,
           icon: Boxes,
           enabled: isTabPermitted('inventory', currentUser, safeSettings),
-          badgeCount: totalInventoryAlerts > 0 ? totalInventoryAlerts : undefined,
           onClick: () => {
             setActiveTab('inventory');
             onCloseMobile();
@@ -217,9 +239,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           id: 'customers',
           label: 'مشتریان و صورتحساب',
+          title: 'مشتریان و صورتحساب',
           icon: Users,
           enabled: isTabPermitted('customers', currentUser, safeSettings),
-          badgeCount: undefined as number | undefined,
           onClick: () => {
             setActiveTab('customers');
             onCloseMobile();
@@ -228,9 +250,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           id: 'payments',
           label: 'دریافت و پرداخت‌ها',
+          title: 'دریافت و پرداخت‌ها',
           icon: Wallet,
           enabled: isTabPermitted('payments', currentUser, safeSettings),
-          badgeCount: undefined as number | undefined,
           onClick: () => {
             setActiveTab('payments');
             onCloseMobile();
@@ -239,9 +261,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           id: 'reports',
           label: 'گزارشات و سود و زیان',
+          title: 'گزارشات و سود و زیان',
           icon: BarChart3,
           enabled: isTabPermitted('reports', currentUser, safeSettings),
-          badgeCount: undefined as number | undefined,
           onClick: () => {
             setActiveTab('reports');
             onCloseMobile();
@@ -250,9 +272,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           id: 'admin',
           label: 'پنل مدیریت و کاربران',
+          title: 'پنل مدیریت و کاربران',
           icon: ShieldCheck,
           enabled: isTabPermitted('admin', currentUser, safeSettings),
-          badgeCount: undefined as number | undefined,
           onClick: () => {
             setActiveTab('admin');
             onCloseMobile();
@@ -289,13 +311,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Top Brand Header */}
         <div className="h-14 px-3 border-b border-slate-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div
+            <button
+              type="button"
               onClick={() => setActiveTab('dashboard')}
               className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 flex items-center justify-center text-white shadow-xs shrink-0 cursor-pointer hover:opacity-95 transition-opacity"
               title={safeSettings?.appName || safeSettings?.storeName || 'سیستم فاکتور و انبارداری'}
             >
               <FileSpreadsheet className="w-4 h-4 stroke-[2.2]" />
-            </div>
+            </button>
 
             {!isCollapsedDesktop && (
               <div className="min-w-0 flex-1">
@@ -331,7 +354,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               id="sidebar-btn-new-invoice"
               onClick={onOpenNewInvoice}
-              className={`w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-all shadow-xs active:scale-98 cursor-pointer flex items-center justify-center gap-2 ${
+              className={`w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-all shadow-xs active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 ${
                 isCollapsedDesktop ? 'h-10 px-0' : 'h-10 px-3 text-xs'
               }`}
               title="صدور فاکتور جدید [F4]"
@@ -364,7 +387,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   if (item.id === 'inventory') {
                     if (isCollapsedDesktop) {
                       return (
-                        <div key={item.id} className="relative" ref={flyoutRef}>
+                        <div
+                          key={item.id}
+                          className="relative"
+                          ref={flyoutRef}
+                          onMouseEnter={() => setIsInventoryFlyoutOpen(true)}
+                          onMouseLeave={() => setIsInventoryFlyoutOpen(false)}
+                        >
                           <button
                             type="button"
                             id="sidebar-item-inventory-collapsed"
@@ -372,8 +401,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               item.onClick();
                               setIsInventoryFlyoutOpen((prev) => !prev);
                             }}
-                            onMouseEnter={() => setIsInventoryFlyoutOpen(true)}
-                            title={item.label}
+                            title={item.title}
                             className={`w-full flex items-center justify-center h-10 rounded-xl transition-all cursor-pointer relative ${
                               isActive
                                 ? 'bg-emerald-50 text-emerald-700 font-bold border border-emerald-200/80'
@@ -384,65 +412,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               <span className="absolute right-0 top-2 bottom-2 w-1 bg-emerald-600 rounded-l-full" />
                             )}
                             <Icon className="w-4 h-4 stroke-[2.1]" />
-                            {item.badgeCount && (
-                              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-amber-500 rounded-full ring-2 ring-white" />
-                            )}
                           </button>
 
                           {isInventoryFlyoutOpen && (
-                            <div
-                              onMouseLeave={() => setIsInventoryFlyoutOpen(false)}
-                              className="absolute right-full top-0 mr-2 w-56 bg-white rounded-xl shadow-lg border border-slate-200 p-1.5 z-50 text-right"
-                            >
-                              <div className="px-2.5 py-1.5 border-b border-slate-100 mb-1 flex items-center justify-between">
-                                <span className="text-xs font-extrabold text-slate-800">
-                                  مدیریت انبار و کالا
-                                </span>
-                              </div>
-                              <div className="space-y-0.5">
-                                {inventorySubItems.map((sub) => {
-                                  const isSubActive =
-                                    activeTab === 'inventory' &&
-                                    (inventorySubTab || 'items') === sub.id;
-                                  const SubIcon = sub.icon;
-                                  return (
-                                    <button
-                                      key={sub.id}
-                                      type="button"
-                                      id={`sidebar-flyout-sub-${sub.id}`}
-                                      onClick={() => {
-                                        setActiveTab('inventory');
-                                        onSelectInventorySubTab?.(sub.id);
-                                        setIsInventoryFlyoutOpen(false);
-                                      }}
-                                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-colors cursor-pointer ${
-                                        isSubActive
-                                          ? 'bg-emerald-600 text-white font-bold'
-                                          : 'text-slate-700 hover:bg-slate-100'
-                                      }`}
-                                    >
-                                      <div className="flex items-center gap-2 min-w-0">
+                            <div className="absolute right-full top-0 pr-2 z-50">
+                              <div className="w-56 bg-white rounded-xl shadow-lg border border-slate-200 p-1.5 text-right">
+                                <div className="px-2.5 py-1.5 border-b border-slate-100 mb-1 flex items-center justify-between">
+                                  <span className="text-xs font-extrabold text-slate-800">
+                                    مدیریت انبار و کالا
+                                  </span>
+                                </div>
+                                <div className="space-y-0.5">
+                                  {inventorySubItems.map((sub) => {
+                                    const isSubActive =
+                                      activeTab === 'inventory' &&
+                                      (inventorySubTab || 'items') === sub.id;
+                                    const SubIcon = sub.icon;
+                                    return (
+                                      <button
+                                        key={sub.id}
+                                        type="button"
+                                        id={`sidebar-flyout-sub-${sub.id}`}
+                                        title={sub.title}
+                                        onClick={() => {
+                                          setActiveTab('inventory');
+                                          onSelectInventorySubTab?.(sub.id);
+                                          setIsInventoryFlyoutOpen(false);
+                                        }}
+                                        className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-colors cursor-pointer ${
+                                          isSubActive
+                                            ? 'bg-emerald-600 text-white font-bold'
+                                            : 'text-slate-700 hover:bg-slate-100'
+                                        }`}
+                                      >
                                         <SubIcon
                                           className={`w-3.5 h-3.5 shrink-0 ${
                                             isSubActive ? 'text-white' : 'text-slate-400'
                                           }`}
                                         />
                                         <span className="truncate">{sub.label}</span>
-                                      </div>
-                                      {sub.badgeCount && (
-                                        <span
-                                          className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
-                                            isSubActive
-                                              ? 'bg-white/20 text-white'
-                                              : sub.badgeClass || 'bg-amber-100 text-amber-800'
-                                          }`}
-                                        >
-                                          {toPersianDigits(sub.badgeCount)}
-                                        </span>
-                                      )}
-                                    </button>
-                                  );
-                                })}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             </div>
                           )}
@@ -463,7 +475,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             <span className="absolute right-0 top-2 bottom-2 w-1 bg-emerald-600 rounded-l-full" />
                           )}
 
-                          <div
+                          <button
+                            type="button"
+                            id="sidebar-item-inventory"
+                            title={item.title}
                             onClick={() => {
                               if (activeTab !== 'inventory') {
                                 setActiveTab('inventory');
@@ -472,7 +487,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 setIsInventoryExpanded(!isInventoryExpanded);
                               }
                             }}
-                            className="flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer"
+                            className="flex items-center gap-2.5 flex-1 min-w-0 text-right cursor-pointer"
                           >
                             <Icon
                               className={`w-4 h-4 shrink-0 ${
@@ -480,16 +495,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               }`}
                             />
                             <span className="text-xs truncate flex-1">{item.label}</span>
-                            {item.badgeCount && (
-                              <span className="bg-amber-500 text-white text-[10px] font-bold rounded-full px-1.5 py-0.2 shrink-0 tabular-nums">
-                                {toPersianDigits(item.badgeCount)}
-                              </span>
-                            )}
-                          </div>
+                          </button>
 
                           <button
                             type="button"
                             id="sidebar-inventory-accordion-toggle"
+                            aria-expanded={isInventoryExpanded}
                             onClick={(e) => {
                               e.stopPropagation();
                               setIsInventoryExpanded(!isInventoryExpanded);
@@ -517,35 +528,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   key={sub.id}
                                   type="button"
                                   id={`sidebar-subitem-${sub.id}`}
+                                  title={sub.title}
                                   onClick={() => {
                                     setActiveTab('inventory');
                                     onSelectInventorySubTab?.(sub.id);
                                   }}
-                                  className={`w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg text-right transition-colors cursor-pointer text-[11px] ${
+                                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-right transition-colors cursor-pointer text-[11px] ${
                                     isSubActive
-                                      ? 'bg-emerald-600 text-white font-bold shadow-2xs'
+                                      ? 'bg-emerald-600 text-white font-bold shadow-xs'
                                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 font-medium'
                                   }`}
                                 >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <SubIcon
-                                      className={`w-3.5 h-3.5 shrink-0 ${
-                                        isSubActive ? 'text-white' : 'text-slate-400'
-                                      }`}
-                                    />
-                                    <span className="truncate">{sub.label}</span>
-                                  </div>
-                                  {sub.badgeCount && (
-                                    <span
-                                      className={`text-[10px] font-bold px-1.5 rounded-full shrink-0 tabular-nums ${
-                                        isSubActive
-                                          ? 'bg-white/25 text-white'
-                                          : sub.badgeClass || 'bg-amber-100 text-amber-800'
-                                      }`}
-                                    >
-                                      {toPersianDigits(sub.badgeCount)}
-                                    </span>
-                                  )}
+                                  <SubIcon
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      isSubActive ? 'text-white' : 'text-slate-400'
+                                    }`}
+                                  />
+                                  <span className="truncate">{sub.label}</span>
                                 </button>
                               );
                             })}
@@ -562,7 +561,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       type="button"
                       id={`sidebar-item-${item.id}`}
                       onClick={item.onClick}
-                      title={isCollapsedDesktop ? item.label : undefined}
+                      title={isCollapsedDesktop ? item.title : undefined}
                       className={`w-full flex items-center rounded-xl transition-all cursor-pointer relative ${
                         isCollapsedDesktop
                           ? 'justify-center h-10 px-0'
@@ -585,16 +584,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                       {!isCollapsedDesktop && (
                         <span className="text-xs truncate flex-1">{item.label}</span>
-                      )}
-
-                      {!isCollapsedDesktop && item.badgeCount && (
-                        <span className="bg-amber-500 text-white text-[10px] font-bold rounded-full px-1.5 py-0.2 shrink-0 tabular-nums">
-                          {toPersianDigits(item.badgeCount)}
-                        </span>
-                      )}
-
-                      {isCollapsedDesktop && item.badgeCount && (
-                        <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-amber-500 rounded-full ring-2 ring-white" />
                       )}
                     </button>
                   );
@@ -659,13 +648,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
 
                 {!isCollapsedDesktop && (
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <span className="font-bold text-[11px] text-slate-800 block truncate leading-tight">
                       {currentUser.fullName || currentUser.name}
                     </span>
                     {roleBadge && (
                       <span
-                        className={`text-[9px] font-bold px-1.5 py-0.2 rounded inline-block mt-0.5 ${roleBadge.badgeBg} ${roleBadge.badgeText}`}
+                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded inline-block max-w-full truncate mt-0.5 ${roleBadge.badgeBg} ${roleBadge.badgeText}`}
                       >
                         {roleBadge.label}
                       </span>
@@ -805,7 +794,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   : 'text-slate-700 hover:bg-slate-50 font-medium'
                               }`}
                             >
-                              <div
+                              <button
+                                type="button"
+                                id="mobile-drawer-item-inventory"
+                                title={item.title}
                                 onClick={() => {
                                   if (activeTab !== 'inventory') {
                                     setActiveTab('inventory');
@@ -814,7 +806,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     setIsInventoryExpanded(!isInventoryExpanded);
                                   }
                                 }}
-                                className="flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer"
+                                className="flex items-center gap-2.5 flex-1 min-w-0 text-right cursor-pointer"
                               >
                                 <Icon
                                   className={`w-4 h-4 shrink-0 ${
@@ -822,16 +814,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   }`}
                                 />
                                 <span className="text-xs truncate flex-1">{item.label}</span>
-                                {item.badgeCount && (
-                                  <span className="bg-amber-500 text-white text-[10px] font-bold rounded-full px-1.5 py-0.2 shrink-0">
-                                    {toPersianDigits(item.badgeCount)}
-                                  </span>
-                                )}
-                              </div>
+                              </button>
 
                               <button
                                 type="button"
                                 id="mobile-drawer-inventory-accordion-toggle"
+                                aria-expanded={isInventoryExpanded}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setIsInventoryExpanded(!isInventoryExpanded);
@@ -858,36 +846,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       key={sub.id}
                                       type="button"
                                       id={`mobile-drawer-subitem-${sub.id}`}
+                                      title={sub.title}
                                       onClick={() => {
                                         setActiveTab('inventory');
                                         onSelectInventorySubTab?.(sub.id);
                                         onCloseMobile();
                                       }}
-                                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-all cursor-pointer ${
+                                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-all cursor-pointer ${
                                         isSubActive
                                           ? 'bg-emerald-600 text-white font-bold'
                                           : 'text-slate-600 hover:bg-slate-100 font-medium'
                                       }`}
                                     >
-                                      <div className="flex items-center gap-2 min-w-0">
-                                        <SubIcon
-                                          className={`w-3.5 h-3.5 shrink-0 ${
-                                            isSubActive ? 'text-white' : 'text-slate-400'
-                                          }`}
-                                        />
-                                        <span className="truncate">{sub.label}</span>
-                                      </div>
-                                      {sub.badgeCount && (
-                                        <span
-                                          className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
-                                            isSubActive
-                                              ? 'bg-white/20 text-white'
-                                              : sub.badgeClass || 'bg-amber-100 text-amber-800'
-                                          }`}
-                                        >
-                                          {toPersianDigits(sub.badgeCount)}
-                                        </span>
-                                      )}
+                                      <SubIcon
+                                        className={`w-3.5 h-3.5 shrink-0 ${
+                                          isSubActive ? 'text-white' : 'text-slate-400'
+                                        }`}
+                                      />
+                                      <span className="truncate">{sub.label}</span>
                                     </button>
                                   );
                                 })}
@@ -915,11 +891,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             }`}
                           />
                           <span className="text-xs truncate flex-1">{item.label}</span>
-                          {item.badgeCount && (
-                            <span className="bg-amber-500 text-white text-[10px] font-bold rounded-full px-1.5 py-0.2 shrink-0">
-                              {toPersianDigits(item.badgeCount)}
-                            </span>
-                          )}
                         </button>
                       );
                     })}
@@ -967,13 +938,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
                       {(currentUser.fullName || currentUser.name) ? (currentUser.fullName || currentUser.name)!.charAt(0) : <User className="w-3.5 h-3.5" />}
                     </div>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <span className="text-xs font-bold text-slate-900 block truncate">
                         {currentUser.fullName || currentUser.name}
                       </span>
                       {roleBadge && (
                         <span
-                          className={`text-[9px] font-bold px-1.5 rounded inline-block ${roleBadge.badgeBg} ${roleBadge.badgeText}`}
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded inline-block max-w-full truncate ${roleBadge.badgeBg} ${roleBadge.badgeText}`}
                         >
                           {roleBadge.label}
                         </span>
