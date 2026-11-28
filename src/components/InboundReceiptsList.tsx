@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { InboundReceipt, InboundReceiptItem, StoreSettings, AppUser } from '../types';
 import { toPersianDigits } from '../utils/jalali';
+import { compareInboundReceiptsDesc } from '../utils/voucherSort';
 import { isReadOnlyUser } from '../utils/permissions';
 import { InboundReceiptVerificationModal } from './InboundReceiptVerificationModal';
 import { InboundReceiptPrintModal } from './InboundReceiptPrintModal';
@@ -48,26 +49,30 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
   });
   const [printingReceipt, setPrintingReceipt] = useState<InboundReceipt | null>(null);
 
-  const filteredReceipts = inboundReceipts.filter((receipt) => {
-    const matchesSearch =
-      receipt.receiptNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      receipt.purchaseInvoiceNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      receipt.supplierName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      receipt.items.some((i) => i.productName.toLowerCase().includes(searchQuery.toLowerCase()));
+  const filteredReceipts = useMemo(() => {
+    return inboundReceipts
+      .filter((receipt) => {
+        const matchesSearch =
+          receipt.receiptNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          receipt.purchaseInvoiceNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          receipt.supplierName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          receipt.items.some((i) => i.productName.toLowerCase().includes(searchQuery.toLowerCase()));
 
-    let matchesStatus = true;
-    if (statusFilter === 'pending') {
-      matchesStatus = receipt.status === 'pending_verification';
-    } else if (statusFilter === 'confirmed') {
-      matchesStatus = receipt.status === 'confirmed';
-    } else if (statusFilter === 'has_discrepancy') {
-      matchesStatus = receipt.status === 'has_discrepancy';
-    } else if (statusFilter === 'voice') {
-      matchesStatus = receipt.source === 'telegram_voice';
-    }
+        let matchesStatus = true;
+        if (statusFilter === 'pending') {
+          matchesStatus = receipt.status === 'pending_verification';
+        } else if (statusFilter === 'confirmed') {
+          matchesStatus = receipt.status === 'confirmed';
+        } else if (statusFilter === 'has_discrepancy') {
+          matchesStatus = receipt.status === 'has_discrepancy';
+        } else if (statusFilter === 'voice') {
+          matchesStatus = receipt.source === 'telegram_voice';
+        }
 
-    return matchesSearch && matchesStatus;
-  });
+        return matchesSearch && matchesStatus;
+      })
+      .sort(compareInboundReceiptsDesc);
+  }, [inboundReceipts, searchQuery, statusFilter]);
 
   const pendingCount = inboundReceipts.filter((r) => r.status === 'pending_verification').length;
   const discrepancyCount = inboundReceipts.filter((r) => r.status === 'has_discrepancy').length;

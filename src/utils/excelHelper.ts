@@ -11,6 +11,7 @@ import {
   normalizeDateString
 } from './searchHelper';
 import { isServiceItem, hasPhysicalGoods, isPureServiceInvoice } from './serviceHelper';
+import { compareExitSlipItemsDesc } from './voucherSort';
 
 // Helper to normalize strings for header matching
 function normalizeKey(str: string): string {
@@ -806,8 +807,27 @@ export function exportExitSlipsListToExcel(
     filteredInvoices = filteredInvoices.filter((inv) => Boolean(exitSlipLogs[inv.id]?.printCount > 0));
   }
 
-  // Sort descending by date
-  filteredInvoices.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  // Sort descending by newest date, slip number, and creation time
+  filteredInvoices.sort((a, b) =>
+    compareExitSlipItemsDesc(
+      {
+        date: a.date,
+        slipNumber: exitSlipLogs[a.id]?.slipNumber || a.exitSlip?.slipNumber,
+        invoiceNumber: a.invoiceNumber,
+        createdAt: a.createdAt,
+        convertedAt: a.convertedAt,
+        id: a.id,
+      },
+      {
+        date: b.date,
+        slipNumber: exitSlipLogs[b.id]?.slipNumber || b.exitSlip?.slipNumber,
+        invoiceNumber: b.invoiceNumber,
+        createdAt: b.createdAt,
+        convertedAt: b.convertedAt,
+        id: b.id,
+      }
+    )
+  );
 
   // Detailed rows containing columns: تاریخ, شماره حواله, شماره فاکتور, نوع و مقدار جنس
   const rows: any[] = [];

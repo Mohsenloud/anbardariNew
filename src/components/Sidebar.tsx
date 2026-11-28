@@ -44,6 +44,7 @@ export interface SidebarProps {
   onSelectInventorySubTab?: (subTab: InventorySubTabKey) => void;
   lowStockCount?: number;
   pendingInboundCount?: number;
+  pendingExitSlipCount?: number;
   currentUser?: AppUser | null;
   users?: AppUser[];
   onSwitchUser?: (user: AppUser) => void;
@@ -65,6 +66,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectInventorySubTab,
   lowStockCount = 0,
   pendingInboundCount = 0,
+  pendingExitSlipCount = 0,
   currentUser,
   onRequestLogin,
   onLogout,
@@ -127,11 +129,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [isOpenMobile, onCloseMobile]);
 
+  const totalPendingSlips = pendingInboundCount + pendingExitSlipCount;
+
   const inventorySubItems: Array<{
     id: InventorySubTabKey;
     label: string;
     title: string;
     icon: React.ComponentType<{ className?: string }>;
+    pendingCount?: number;
   }> = [
     {
       id: 'items',
@@ -147,15 +152,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'حواله‌های ورود کالا',
       title:
         pendingInboundCount > 0
-          ? `حواله‌های ورود کالا (${toPersianDigits(pendingInboundCount)} حواله منتظر شمارش)`
+          ? `حواله‌های ورود کالا (${toPersianDigits(pendingInboundCount)} حواله تاییدنشده)`
           : 'حواله‌های ورود کالا',
       icon: ArrowDownRight,
+      pendingCount: pendingInboundCount,
     },
     {
       id: 'exit-slips',
       label: 'برگه‌های خروج انبار',
-      title: 'برگه‌های خروج انبار',
+      title:
+        pendingExitSlipCount > 0
+          ? `برگه‌های خروج انبار (${toPersianDigits(pendingExitSlipCount)} حواله تاییدنشده)`
+          : 'برگه‌های خروج انبار',
       icon: Truck,
+      pendingCount: pendingExitSlipCount,
     },
     {
       id: 'direct-transfers',
@@ -172,11 +182,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const inventoryTooltipParts: string[] = [];
+  if (pendingInboundCount > 0) {
+    inventoryTooltipParts.push(`حواله ورود تاییدنشده: ${toPersianDigits(pendingInboundCount)}`);
+  }
+  if (pendingExitSlipCount > 0) {
+    inventoryTooltipParts.push(`حواله خروج تاییدنشده: ${toPersianDigits(pendingExitSlipCount)}`);
+  }
   if (lowStockCount > 0) {
     inventoryTooltipParts.push(`کمبود موجودی: ${toPersianDigits(lowStockCount)} کالا`);
-  }
-  if (pendingInboundCount > 0) {
-    inventoryTooltipParts.push(`ورودی منتظر شمارش: ${toPersianDigits(pendingInboundCount)}`);
   }
   const inventoryTooltip =
     inventoryTooltipParts.length > 0
@@ -412,11 +425,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               <span className="absolute right-0 top-2 bottom-2 w-1 bg-emerald-600 rounded-l-full" />
                             )}
                             <Icon className="w-4 h-4 stroke-[2.1]" />
+                            {totalPendingSlips > 0 && (
+                              <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-md bg-amber-400 text-amber-950 border border-white text-[9px] font-black font-mono tabular-nums flex items-center justify-center shadow-2xs">
+                                {toPersianDigits(totalPendingSlips)}
+                              </span>
+                            )}
                           </button>
 
                           {isInventoryFlyoutOpen && (
                             <div className="absolute right-full top-0 pr-2 z-50">
-                              <div className="w-56 bg-white rounded-xl shadow-lg border border-slate-200 p-1.5 text-right">
+                              <div className="w-60 bg-white rounded-xl shadow-lg border border-slate-200 p-1.5 text-right">
                                 <div className="px-2.5 py-1.5 border-b border-slate-100 mb-1 flex items-center justify-between">
                                   <span className="text-xs font-extrabold text-slate-800">
                                     مدیریت انبار و کالا
@@ -428,6 +446,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       activeTab === 'inventory' &&
                                       (inventorySubTab || 'items') === sub.id;
                                     const SubIcon = sub.icon;
+                                    const pending = sub.pendingCount || 0;
                                     return (
                                       <button
                                         key={sub.id}
@@ -439,18 +458,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                           onSelectInventorySubTab?.(sub.id);
                                           setIsInventoryFlyoutOpen(false);
                                         }}
-                                        className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-colors cursor-pointer ${
+                                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-colors cursor-pointer ${
                                           isSubActive
                                             ? 'bg-emerald-600 text-white font-bold'
                                             : 'text-slate-700 hover:bg-slate-100'
                                         }`}
                                       >
-                                        <SubIcon
-                                          className={`w-3.5 h-3.5 shrink-0 ${
-                                            isSubActive ? 'text-white' : 'text-slate-400'
-                                          }`}
-                                        />
-                                        <span className="truncate">{sub.label}</span>
+                                        <span className="flex items-center gap-2 min-w-0">
+                                          <SubIcon
+                                            className={`w-3.5 h-3.5 shrink-0 ${
+                                              isSubActive ? 'text-white' : 'text-slate-400'
+                                            }`}
+                                          />
+                                          <span className="truncate">{sub.label}</span>
+                                        </span>
+                                        {pending > 0 && (
+                                          <span
+                                            className={`shrink-0 min-w-[20px] h-[18px] px-1 rounded-md text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center border ${
+                                              isSubActive
+                                                ? 'bg-amber-300 text-amber-950 border-amber-200'
+                                                : 'bg-amber-100 text-amber-900 border-amber-300'
+                                            }`}
+                                          >
+                                            {toPersianDigits(pending)}
+                                          </span>
+                                        )}
                                       </button>
                                     );
                                   })}
@@ -495,6 +527,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               }`}
                             />
                             <span className="text-xs truncate flex-1">{item.label}</span>
+                            {totalPendingSlips > 0 && (
+                              <span
+                                className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center"
+                                title={`${toPersianDigits(totalPendingSlips)} حواله تاییدنشده`}
+                              >
+                                {toPersianDigits(totalPendingSlips)}
+                              </span>
+                            )}
                           </button>
 
                           <button
@@ -523,6 +563,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 activeTab === 'inventory' &&
                                 (inventorySubTab || 'items') === sub.id;
                               const SubIcon = sub.icon;
+                              const pending = sub.pendingCount || 0;
                               return (
                                 <button
                                   key={sub.id}
@@ -533,18 +574,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     setActiveTab('inventory');
                                     onSelectInventorySubTab?.(sub.id);
                                   }}
-                                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-right transition-colors cursor-pointer text-[11px] ${
+                                  className={`w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg text-right transition-colors cursor-pointer text-[11px] ${
                                     isSubActive
                                       ? 'bg-emerald-600 text-white font-bold shadow-xs'
                                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 font-medium'
                                   }`}
                                 >
-                                  <SubIcon
-                                    className={`w-3.5 h-3.5 shrink-0 ${
-                                      isSubActive ? 'text-white' : 'text-slate-400'
-                                    }`}
-                                  />
-                                  <span className="truncate">{sub.label}</span>
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <SubIcon
+                                      className={`w-3.5 h-3.5 shrink-0 ${
+                                        isSubActive ? 'text-white' : 'text-slate-400'
+                                      }`}
+                                    />
+                                    <span className="truncate">{sub.label}</span>
+                                  </span>
+                                  {pending > 0 && (
+                                    <span
+                                      className={`shrink-0 min-w-[20px] h-[18px] px-1 rounded-md text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center border ${
+                                        isSubActive
+                                          ? 'bg-amber-300 text-amber-950 border-amber-200'
+                                          : 'bg-amber-100 text-amber-900 border-amber-300'
+                                      }`}
+                                    >
+                                      {toPersianDigits(pending)}
+                                    </span>
+                                  )}
                                 </button>
                               );
                             })}
@@ -814,6 +868,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   }`}
                                 />
                                 <span className="text-xs truncate flex-1">{item.label}</span>
+                                {totalPendingSlips > 0 && (
+                                  <span className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center">
+                                    {toPersianDigits(totalPendingSlips)}
+                                  </span>
+                                )}
                               </button>
 
                               <button
@@ -841,6 +900,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     activeTab === 'inventory' &&
                                     (inventorySubTab || 'items') === sub.id;
                                   const SubIcon = sub.icon;
+                                  const pending = sub.pendingCount || 0;
                                   return (
                                     <button
                                       key={sub.id}
@@ -852,18 +912,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                         onSelectInventorySubTab?.(sub.id);
                                         onCloseMobile();
                                       }}
-                                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-all cursor-pointer ${
+                                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-all cursor-pointer ${
                                         isSubActive
                                           ? 'bg-emerald-600 text-white font-bold'
                                           : 'text-slate-600 hover:bg-slate-100 font-medium'
                                       }`}
                                     >
-                                      <SubIcon
-                                        className={`w-3.5 h-3.5 shrink-0 ${
-                                          isSubActive ? 'text-white' : 'text-slate-400'
-                                        }`}
-                                      />
-                                      <span className="truncate">{sub.label}</span>
+                                      <span className="flex items-center gap-2 min-w-0">
+                                        <SubIcon
+                                          className={`w-3.5 h-3.5 shrink-0 ${
+                                            isSubActive ? 'text-white' : 'text-slate-400'
+                                          }`}
+                                        />
+                                        <span className="truncate">{sub.label}</span>
+                                      </span>
+                                      {pending > 0 && (
+                                        <span
+                                          className={`shrink-0 min-w-[20px] h-[18px] px-1 rounded-md text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center border ${
+                                            isSubActive
+                                              ? 'bg-amber-300 text-amber-950 border-amber-200'
+                                              : 'bg-amber-100 text-amber-900 border-amber-300'
+                                          }`}
+                                        >
+                                          {toPersianDigits(pending)}
+                                        </span>
+                                      )}
                                     </button>
                                   );
                                 })}

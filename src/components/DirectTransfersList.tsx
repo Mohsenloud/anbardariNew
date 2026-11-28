@@ -38,6 +38,7 @@ import {
   formatPrice
 } from '../utils/jalali';
 import { exportDirectTransfersToExcel } from '../utils/excelHelper';
+import { compareDirectTransfersDesc } from '../utils/voucherSort';
 import { DirectTransferModal } from './DirectTransferModal';
 import { DirectTransferReturnModal } from './DirectTransferReturnModal';
 import { DirectTransferPrintModal } from './DirectTransferPrintModal';
@@ -111,44 +112,46 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
     return Boolean(dueNorm && dueNorm === todayNormalized);
   };
 
-  // Filtered list
+  // Filtered & sorted list (newest first)
   const filteredTransfers = useMemo(() => {
-    return transfers.filter((t) => {
-      const q = searchQuery.toLowerCase().trim();
-      const matchesSearch =
-        !q ||
-        t.transferNumber.toLowerCase().includes(q) ||
-        t.title.toLowerCase().includes(q) ||
-        t.receiverName.toLowerCase().includes(q) ||
-        (t.receiverPhone && t.receiverPhone.includes(q)) ||
-        (t.dispatchVehicleInfo && t.dispatchVehicleInfo.toLowerCase().includes(q)) ||
-        (t.destination && t.destination.toLowerCase().includes(q)) ||
-        t.items.some(
-          (i) =>
-            i.productName.toLowerCase().includes(q) ||
-            (i.productCode && i.productCode.toLowerCase().includes(q)) ||
-            (i.serialNumber && i.serialNumber.toLowerCase().includes(q))
-        ) ||
-        (t.returnRecords &&
-          t.returnRecords.some(
-            (r) =>
-              r.returnerName.toLowerCase().includes(q) ||
-              (r.returnVehicleInfo && r.returnVehicleInfo.toLowerCase().includes(q))
-          ));
+    return transfers
+      .filter((t) => {
+        const q = searchQuery.toLowerCase().trim();
+        const matchesSearch =
+          !q ||
+          t.transferNumber.toLowerCase().includes(q) ||
+          t.title.toLowerCase().includes(q) ||
+          t.receiverName.toLowerCase().includes(q) ||
+          (t.receiverPhone && t.receiverPhone.includes(q)) ||
+          (t.dispatchVehicleInfo && t.dispatchVehicleInfo.toLowerCase().includes(q)) ||
+          (t.destination && t.destination.toLowerCase().includes(q)) ||
+          t.items.some(
+            (i) =>
+              i.productName.toLowerCase().includes(q) ||
+              (i.productCode && i.productCode.toLowerCase().includes(q)) ||
+              (i.serialNumber && i.serialNumber.toLowerCase().includes(q))
+          ) ||
+          (t.returnRecords &&
+            t.returnRecords.some(
+              (r) =>
+                r.returnerName.toLowerCase().includes(q) ||
+                (r.returnVehicleInfo && r.returnVehicleInfo.toLowerCase().includes(q))
+            ));
 
-      let matchesStatus = true;
-      if (statusFilter === 'active') {
-        matchesStatus = t.status === 'dispatched' || t.status === 'partially_returned';
-      } else if (statusFilter === 'overdue') {
-        matchesStatus = isTransferOverdue(t);
-      } else if (statusFilter !== 'all') {
-        matchesStatus = t.status === statusFilter;
-      }
+        let matchesStatus = true;
+        if (statusFilter === 'active') {
+          matchesStatus = t.status === 'dispatched' || t.status === 'partially_returned';
+        } else if (statusFilter === 'overdue') {
+          matchesStatus = isTransferOverdue(t);
+        } else if (statusFilter !== 'all') {
+          matchesStatus = t.status === statusFilter;
+        }
 
-      const matchesType = typeFilter === 'all' || t.type === typeFilter;
+        const matchesType = typeFilter === 'all' || t.type === typeFilter;
 
-      return matchesSearch && matchesStatus && matchesType;
-    });
+        return matchesSearch && matchesStatus && matchesType;
+      })
+      .sort(compareDirectTransfersDesc);
   }, [transfers, searchQuery, statusFilter, typeFilter, todayNormalized]);
 
   // Calculate KPI stats

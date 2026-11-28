@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Product, Customer, Invoice, StockMovement, StoreSettings, AppUser, PurchaseInvoice, InboundReceipt, InboundReceiptItem, InboundReceiptStatus, CustomerTransaction, PaymentMethod } from './types';
+import { Product, Customer, Invoice, ExitSlipData, StockMovement, StoreSettings, AppUser, PurchaseInvoice, InboundReceipt, InboundReceiptItem, InboundReceiptStatus, CustomerTransaction, PaymentMethod } from './types';
 import { StorageService } from './utils/storage';
 import { getCreatorFieldsFromUser, resolveInvoiceCreatorInfo } from './utils/invoiceCreator';
 import {
@@ -107,6 +107,7 @@ export default function App() {
   const [customerTransactions, setCustomerTransactions] = useState<CustomerTransaction[]>([]);
   const [purchaseInvoices, setPurchaseInvoices] = useState<PurchaseInvoice[]>([]);
   const [inboundReceipts, setInboundReceipts] = useState<InboundReceipt[]>([]);
+  const [exitSlipLogs, setExitSlipLogs] = useState<Record<string, ExitSlipData>>(() => StorageService.getExitSlipLogs());
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [settings, setSettings] = useState<StoreSettings>(StorageService.getSettings());
   const [users, setUsers] = useState<AppUser[]>([]);
@@ -180,6 +181,7 @@ export default function App() {
     setCustomerTransactions(StorageService.getCustomerTransactions());
     setPurchaseInvoices(StorageService.getPurchaseInvoices());
     setInboundReceipts(StorageService.getInboundReceipts());
+    setExitSlipLogs(StorageService.getExitSlipLogs());
     setMovements(StorageService.getMovements());
     setSettings(StorageService.getSettings());
     const loadedUsers = StorageService.getUsers();
@@ -2258,9 +2260,14 @@ export default function App() {
     showToast('تنظیمات فروشگاه با موفقیت ذخیره شد.');
   };
 
-  // Low stock count for alert badge
+  // Low stock count & pending warehouse vouchers for counters
   const lowStockCount = products.filter((p) => p.stock <= p.minStockAlert).length;
   const pendingInboundCount = inboundReceipts.filter((r) => r.status === 'pending_verification').length;
+  const pendingExitSlipCount = invoices.filter((inv) => {
+    if (inv.isProforma || !hasPhysicalGoods(inv, products)) return false;
+    const slip = exitSlipLogs[inv.id] || inv.exitSlip;
+    return !Boolean(slip?.isDelivered);
+  }).length;
 
   // 0. Dedicated Customer Public Web Invoice view (Zero login required for customers)
   if (publicInvoiceToken) {
@@ -2326,6 +2333,7 @@ export default function App() {
         onSelectInventorySubTab={(sub) => setInventorySubTab(sub)}
         lowStockCount={lowStockCount}
         pendingInboundCount={pendingInboundCount}
+        pendingExitSlipCount={pendingExitSlipCount}
         currentUser={currentUser}
         users={users}
         onSwitchUser={handleSwitchUser}

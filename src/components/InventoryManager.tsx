@@ -18,6 +18,7 @@ import { WarehouseStatsModal } from './WarehouseStatsModal';
 import { SmartPagination, paginateArray } from './SmartPagination';
 import { autoSendExitSlipReportToTelegram } from '../utils/telegramService';
 import { hasPhysicalGoods } from '../utils/serviceHelper';
+import { compareExitSlipItemsDesc, compareStockMovementsDesc } from '../utils/voucherSort';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NumericInput } from './NumericInput';
 import { 
@@ -189,6 +190,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   const [detailSlipInvoice, setDetailSlipInvoice] = useState<Invoice | null>(null);
   const [exitSlipSearch, setExitSlipSearch] = useState('');
   const [exitSlipFilter, setExitSlipFilter] = useState<'all' | 'pending_delivery' | 'delivered' | 'unprinted' | 'printed'>('all');
+
+  useEffect(() => {
+    setSlipsPage(1);
+  }, [exitSlipSearch, exitSlipFilter]);
   const [isCustomerExportModalOpen, setIsCustomerExportModalOpen] = useState(false);
   const [customerExportSelected, setCustomerExportSelected] = useState<Customer | null>(null);
   const [customersList, setCustomersList] = useState<Customer[]>(() => StorageService.getCustomers());
@@ -643,14 +648,42 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   const outOfStockCount = products.filter((p) => p.stock === 0).length;
   const totalStockUnits = products.reduce((sum, p) => sum + p.stock, 0);
 
-  // Exit slip stats & filters (فقط فاکتورهای قطعی و دارای کالای فیزیکی دارای حواله خروج هستند، پیش‌فاکتورها و خدمات فاقد حواله خروج می‌باشند)
-  const regularInvoices = useMemo(
-    () => invoices.filter((inv) => !inv.isProforma && hasPhysicalGoods(inv, products)),
-    [invoices, products]
-  );
-
   const getResolvedSlipLog = (inv: Invoice): ExitSlipData =>
     exitSlipLogs[inv.id] || inv.exitSlip || { invoiceId: inv.id, printCount: 0, history: [] };
+
+  // Exit slip stats & filters (فقط فاکتورهای قطعی و دارای کالای فیزیکی دارای حواله خروج هستند، پیش‌فاکتورها و خدمات فاقد حواله خروج می‌باشند)
+  // مرتب‌سازی نزولی از جدیدترین تاریخ و جدیدترین شماره حواله به پایین
+  const regularInvoices = useMemo(() => {
+    return invoices
+      .filter((inv) => !inv.isProforma && hasPhysicalGoods(inv, products))
+      .sort((a, b) => {
+        const slipA = exitSlipLogs[a.id] || a.exitSlip;
+        const slipB = exitSlipLogs[b.id] || b.exitSlip;
+        return compareExitSlipItemsDesc(
+          {
+            date: a.date,
+            slipNumber: slipA?.slipNumber,
+            invoiceNumber: a.invoiceNumber,
+            createdAt: a.createdAt,
+            convertedAt: a.convertedAt,
+            id: a.id,
+          },
+          {
+            date: b.date,
+            slipNumber: slipB?.slipNumber,
+            invoiceNumber: b.invoiceNumber,
+            createdAt: b.createdAt,
+            convertedAt: b.convertedAt,
+            id: b.id,
+          }
+        );
+      });
+  }, [invoices, products, exitSlipLogs]);
+
+  const sortedMovements = useMemo(
+    () => [...movements].sort(compareStockMovementsDesc),
+    [movements]
+  );
 
   const unprintedSlipsCount = regularInvoices.filter(
     (inv) => (getResolvedSlipLog(inv).printCount || 0) === 0
@@ -897,6 +930,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             type="button"
             id="mobile-tab-inbound"
             onClick={() => handleSelectSubTab('inbound-receipts')}
+            title={`کل حواله‌های ورود: ${toPersianDigits(inboundReceipts.length)}${pendingInboundCount > 0 ? ` • تاییدنشده: ${toPersianDigits(pendingInboundCount)}` : ''}`}
             className={`flex flex-col items-center justify-center py-2 px-0.5 rounded-xl transition-all duration-200 active:scale-95 cursor-pointer relative ${
               activeSubTab === 'inbound-receipts'
                 ? 'bg-gradient-to-b from-emerald-600 to-emerald-700 text-white shadow-xs font-black ring-1 ring-emerald-500/30'
@@ -905,9 +939,19 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           >
             <ArrowDownRight className="w-4 h-4" />
             <span className="text-[10px] mt-0.5 whitespace-nowrap font-bold">حواله ورود</span>
-            <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'inbound-receipts' ? 'text-emerald-100 font-bold' : 'text-slate-400'}`}>
-              ({toPersianDigits(inboundReceipts.length)})
-            </span>
+            {pendingInboundCount > 0 ? (
+              <span className={`mt-0.5 text-[9px] font-mono font-black tabular-nums px-1.5 py-0.5 rounded-md border leading-none ${
+                activeSubTab === 'inbound-receipts'
+                  ? 'bg-amber-300 text-amber-950 border-amber-200'
+                  : 'bg-amber-100 text-amber-900 border-amber-300'
+              }`}>
+                {toPersianDigits(pendingInboundCount)}
+              </span>
+            ) : (
+              <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'inbound-receipts' ? 'text-emerald-100 font-bold' : 'text-slate-400'}`}>
+                ({toPersianDigits(inboundReceipts.length)})
+              </span>
+            )}
           </button>
 
           {/* Tab 3: برگه خروج فاکتورها */}
@@ -915,6 +959,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             type="button"
             id="mobile-tab-exit-slips"
             onClick={() => handleSelectSubTab('exit-slips')}
+            title={`کل برگه‌های خروج: ${toPersianDigits(regularInvoices.length)}${pendingDeliverySlipsCount > 0 ? ` • تاییدنشده: ${toPersianDigits(pendingDeliverySlipsCount)}` : ''}`}
             className={`flex flex-col items-center justify-center py-2 px-0.5 rounded-xl transition-all duration-200 active:scale-95 cursor-pointer relative ${
               activeSubTab === 'exit-slips'
                 ? 'bg-gradient-to-b from-indigo-600 to-indigo-700 text-white shadow-xs font-black ring-1 ring-indigo-500/30'
@@ -923,9 +968,19 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           >
             <Truck className="w-4 h-4" />
             <span className="text-[10px] mt-0.5 whitespace-nowrap font-bold">برگه خروج</span>
-            <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'exit-slips' ? 'text-indigo-100 font-bold' : 'text-slate-400'}`}>
-              ({toPersianDigits(regularInvoices.length)})
-            </span>
+            {pendingDeliverySlipsCount > 0 ? (
+              <span className={`mt-0.5 text-[9px] font-mono font-black tabular-nums px-1.5 py-0.5 rounded-md border leading-none ${
+                activeSubTab === 'exit-slips'
+                  ? 'bg-amber-300 text-amber-950 border-amber-200'
+                  : 'bg-amber-100 text-amber-900 border-amber-300'
+              }`}>
+                {toPersianDigits(pendingDeliverySlipsCount)}
+              </span>
+            ) : (
+              <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'exit-slips' ? 'text-indigo-100 font-bold' : 'text-slate-400'}`}>
+                ({toPersianDigits(regularInvoices.length)})
+              </span>
+            )}
           </button>
 
           {/* Tab 4: خروج مستقیم بدون فاکتور (امانی / تعمیرات) */}
@@ -1134,8 +1189,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               type="button"
               id="subtab-inbound-receipts"
               onClick={() => handleSelectSubTab('inbound-receipts')}
-              title={`کل حواله‌های ورود: ${toPersianDigits(inboundReceipts.length)}${pendingInboundCount > 0 ? ` • منتظر شمارش: ${toPersianDigits(pendingInboundCount)}` : ''}`}
-              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
+              title={`کل حواله‌های ورود: ${toPersianDigits(inboundReceipts.length)}${pendingInboundCount > 0 ? ` • تاییدنشده (منتظر شمارش): ${toPersianDigits(pendingInboundCount)}` : ''}`}
+              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-[0.98] ${
                 activeSubTab === 'inbound-receipts'
                   ? 'bg-white text-slate-900 shadow-xs border border-slate-200/90 font-black ring-1 ring-emerald-500/20'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold border border-transparent'
@@ -1143,11 +1198,18 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             >
               <ArrowDownRight className={`w-4 h-4 shrink-0 transition-colors ${activeSubTab === 'inbound-receipts' ? 'text-emerald-600' : 'text-slate-400'}`} />
               <span className="truncate">حواله‌های ورود</span>
-              <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
-                activeSubTab === 'inbound-receipts' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70' : 'bg-slate-200/80 text-slate-700'
-              }`}>
-                {toPersianDigits(inboundReceipts.length)}
-              </span>
+              {pendingInboundCount > 0 ? (
+                <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-black shrink-0 bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs flex items-center gap-1">
+                  <span>{toPersianDigits(pendingInboundCount)}</span>
+                  <span className="hidden xl:inline font-sans font-bold text-[10px]">تاییدنشده</span>
+                </span>
+              ) : (
+                <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
+                  activeSubTab === 'inbound-receipts' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70' : 'bg-slate-200/80 text-slate-700'
+                }`}>
+                  {toPersianDigits(inboundReceipts.length)}
+                </span>
+              )}
             </button>
 
             {/* Tab 3: برگه‌های خروج */}
@@ -1155,8 +1217,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               type="button"
               id="subtab-exit-slips"
               onClick={() => handleSelectSubTab('exit-slips')}
-              title={`کل برگه‌های خروج: ${toPersianDigits(regularInvoices.length)} • منتظر تحویل: ${toPersianDigits(pendingDeliverySlipsCount)} • چاپ‌نشده: ${toPersianDigits(unprintedSlipsCount)}`}
-              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
+              title={`کل برگه‌های خروج: ${toPersianDigits(regularInvoices.length)}${pendingDeliverySlipsCount > 0 ? ` • تاییدنشده (منتظر تحویل): ${toPersianDigits(pendingDeliverySlipsCount)}` : ''}`}
+              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-[0.98] ${
                 activeSubTab === 'exit-slips'
                   ? 'bg-white text-slate-900 shadow-xs border border-slate-200/90 font-black ring-1 ring-indigo-500/20'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold border border-transparent'
@@ -1164,11 +1226,18 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             >
               <Truck className={`w-4 h-4 shrink-0 transition-colors ${activeSubTab === 'exit-slips' ? 'text-indigo-600' : 'text-slate-400'}`} />
               <span className="truncate">برگه‌های خروج</span>
-              <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
-                activeSubTab === 'exit-slips' ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/70' : 'bg-slate-200/80 text-slate-700'
-              }`}>
-                {toPersianDigits(regularInvoices.length)}
-              </span>
+              {pendingDeliverySlipsCount > 0 ? (
+                <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-black shrink-0 bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs flex items-center gap-1">
+                  <span>{toPersianDigits(pendingDeliverySlipsCount)}</span>
+                  <span className="hidden xl:inline font-sans font-bold text-[10px]">تاییدنشده</span>
+                </span>
+              ) : (
+                <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
+                  activeSubTab === 'exit-slips' ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/70' : 'bg-slate-200/80 text-slate-700'
+                }`}>
+                  {toPersianDigits(regularInvoices.length)}
+                </span>
+              )}
             </button>
 
             {/* Tab 4: امانی و تعمیرات */}
@@ -1852,7 +1921,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 هیچ تراکنشی در انبار ثبت نشده است.
               </div>
             ) : (
-              paginateArray(movements, movementsPage, movementsPageSize).map((mov, index) => {
+              paginateArray(sortedMovements, movementsPage, movementsPageSize).map((mov, index) => {
                 const isPositive = mov.quantity > 0;
                 return (
                   <div key={mov.id} className={`p-3.5 space-y-2 ${index % 2 === 1 ? 'bg-slate-50/85' : 'bg-white'} hover:bg-slate-100/60 transition-colors`}>
@@ -1938,7 +2007,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  paginateArray(movements, movementsPage, movementsPageSize).map((mov, index) => {
+                  paginateArray(sortedMovements, movementsPage, movementsPageSize).map((mov, index) => {
                     const isPositive = mov.quantity > 0;
                     return (
                       <tr key={mov.id} className={`${index % 2 === 1 ? 'bg-slate-50/80' : 'bg-white'} hover:bg-slate-100/70 transition-colors`}>
