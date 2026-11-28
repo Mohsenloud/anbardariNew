@@ -198,7 +198,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, UserPermissions> = {
     canViewPurchaseInvoices: true,
     canSettleInvoices: false,
     canDeleteInvoice: false,
-    canManageInventory: true,
+    canManageInventory: false,
     canManageCustomers: false,
     canViewPayments: false,
     canViewReports: false,
@@ -247,8 +247,10 @@ export function normalizeUserPermissions(
     return { ...roleDefaults };
   }
 
-  // در صورتی که نقش کاربر «حسابدار» (accountant) باشد، دسترسی صرفاً مشاهده و گزارش‌گیری است (بدون ثبت، ویرایش، تسویه یا حذف)
+  // در صورتی که نقش کاربر «حسابدار» (accountant) یا «انباردار» (warehouse) باشد، دسترسی صرفاً مشاهده است (بدون ثبت، ویرایش، تسویه یا حذف)
   const isStrictAccountant = role === 'accountant';
+  const isStrictWarehouse = role === 'warehouse';
+  const isStrictReadOnlyRole = isStrictAccountant || isStrictWarehouse;
   const isAdmin = role === 'admin';
   const isRestrictedFromBuyPrices = role === 'cashier' || role === 'warehouse';
 
@@ -257,9 +259,9 @@ export function normalizeUserPermissions(
   }
 
   return {
-    canCreateInvoice: isStrictAccountant ? false : Boolean(perms.canCreateInvoice ?? roleDefaults.canCreateInvoice),
+    canCreateInvoice: isStrictReadOnlyRole ? false : Boolean(perms.canCreateInvoice ?? roleDefaults.canCreateInvoice),
     canViewInvoices: Boolean(perms.canViewInvoices ?? roleDefaults.canViewInvoices),
-    canCreatePurchaseInvoice: isStrictAccountant
+    canCreatePurchaseInvoice: isStrictReadOnlyRole
       ? false
       : Boolean(perms.canCreatePurchaseInvoice ?? roleDefaults.canCreatePurchaseInvoice),
     canViewPurchaseInvoices: Boolean(
@@ -267,16 +269,16 @@ export function normalizeUserPermissions(
         roleDefaults.canViewPurchaseInvoices ??
         (perms.canViewInvoices || perms.canManageInventory)
     ),
-    canSettleInvoices: isStrictAccountant
+    canSettleInvoices: isStrictReadOnlyRole
       ? false
       : Boolean(
           perms.canSettleInvoices ??
             roleDefaults.canSettleInvoices ??
             (perms.canCreateInvoice || perms.canViewReports)
         ),
-    canDeleteInvoice: isStrictAccountant ? false : Boolean(perms.canDeleteInvoice ?? roleDefaults.canDeleteInvoice),
-    canManageInventory: isStrictAccountant ? false : Boolean(perms.canManageInventory ?? roleDefaults.canManageInventory),
-    canManageCustomers: Boolean(perms.canManageCustomers ?? roleDefaults.canManageCustomers),
+    canDeleteInvoice: isStrictReadOnlyRole ? false : Boolean(perms.canDeleteInvoice ?? roleDefaults.canDeleteInvoice),
+    canManageInventory: isStrictReadOnlyRole ? false : Boolean(perms.canManageInventory ?? roleDefaults.canManageInventory),
+    canManageCustomers: isStrictWarehouse ? false : Boolean(perms.canManageCustomers ?? roleDefaults.canManageCustomers),
     canViewPayments: Boolean(
       perms.canViewPayments ??
         roleDefaults.canViewPayments ??
@@ -288,8 +290,8 @@ export function normalizeUserPermissions(
       : isStrictAccountant
         ? true
         : Boolean(perms.canViewBuyPrices ?? roleDefaults.canViewBuyPrices),
-    canAccessAdmin: isStrictAccountant ? false : Boolean(perms.canAccessAdmin ?? roleDefaults.canAccessAdmin),
-    canManageUsers: isStrictAccountant ? false : Boolean(perms.canManageUsers ?? roleDefaults.canManageUsers),
+    canAccessAdmin: isStrictReadOnlyRole ? false : Boolean(perms.canAccessAdmin ?? roleDefaults.canAccessAdmin),
+    canManageUsers: isStrictReadOnlyRole ? false : Boolean(perms.canManageUsers ?? roleDefaults.canManageUsers),
   };
 }
 
@@ -338,7 +340,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'مدیر کل (دسترسی نامحدود)',
   supervisor: 'سرپرست (همه فعالیت‌ها بجز پنل و مدیریت کاربران)',
   cashier: 'صندوق‌دار و فروشنده',
-  warehouse: 'مسئول انبار و موجودی',
+  warehouse: 'انباردار (فقط مشاهده موجودی و حواله‌ها)',
   accountant: 'حسابدار و تحلیلگر مالی (فقط مشاهده و گزارش‌گیری)',
   custom: 'سطح دسترسی سفارشی',
 };

@@ -39,7 +39,7 @@ export function isTabPermitted(
     case 'inventory':
       return (
         settings?.enableInventory !== false &&
-        Boolean(user.permissions.canManageInventory)
+        (user.role === 'warehouse' || Boolean(user.permissions.canManageInventory))
       );
 
     case 'customers':
@@ -77,29 +77,29 @@ export function isTabPermitted(
 }
 
 /**
- * Checks whether the user is a strict read-only accountant (view & export only — no create/edit/delete/settle).
+ * Checks whether the user is a strict read-only viewer (accountant or warehouse — view & export only, no create/edit/delete/settle).
  */
 export function isReadOnlyUser(user?: AppUser | null): boolean {
-  return user?.role === 'accountant';
+  return user?.role === 'accountant' || user?.role === 'warehouse';
 }
 
 /**
  * Checks whether the user is allowed to create, edit, delete, import, or record transactions/follow-ups for customers.
- * Note: 'accountant' can view the customers/suppliers ledger & statements, but cannot modify anything.
+ * Note: 'accountant' and 'warehouse' are read-only and cannot modify anything.
  */
 export function canUserModifyCustomers(user?: AppUser | null): boolean {
-  if (!user || user.role === 'accountant') return false;
+  if (!user || isReadOnlyUser(user)) return false;
   return user.role === 'admin' || Boolean(user.permissions?.canManageCustomers);
 }
 
 /**
  * Checks whether the user is allowed to create or edit purchase/service invoices.
- * Note: 'accountant' role is strictly read-only and cannot create/edit purchase or service invoices.
+ * Note: 'accountant' and 'warehouse' roles are strictly read-only and cannot create/edit purchase or service invoices.
  */
 export function canUserCreatePurchase(user?: AppUser | null): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  if (user.role === 'accountant') return false;
+  if (isReadOnlyUser(user)) return false;
   if (user.permissions.canCreatePurchaseInvoice !== undefined) {
     return Boolean(user.permissions.canCreatePurchaseInvoice);
   }
@@ -124,12 +124,12 @@ export function canUserViewPurchases(user?: AppUser | null): boolean {
 
 /**
  * Checks whether the user is allowed to register payments / settle sales & purchase invoices.
- * Note: 'accountant' role is strictly read-only and cannot register payments or settle invoices.
+ * Note: 'accountant' and 'warehouse' roles are strictly read-only and cannot register payments or settle invoices.
  */
 export function canUserSettleInvoice(user?: AppUser | null): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  if (user.role === 'accountant') return false;
+  if (isReadOnlyUser(user)) return false;
   if (user.permissions.canSettleInvoices !== undefined) {
     return Boolean(user.permissions.canSettleInvoices);
   }
@@ -146,7 +146,7 @@ export function canUserSettleInvoice(user?: AppUser | null): boolean {
 export function canUserCreateSalesInvoice(user?: AppUser | null): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  if (user.role === 'accountant') return false;
+  if (isReadOnlyUser(user)) return false;
   return Boolean(user.permissions.canCreateInvoice);
 }
 
@@ -156,7 +156,7 @@ export function canUserCreateSalesInvoice(user?: AppUser | null): boolean {
 export function canUserDeleteInvoice(user?: AppUser | null): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  if (user.role === 'accountant') return false;
+  if (isReadOnlyUser(user)) return false;
   return Boolean(user.permissions.canDeleteInvoice);
 }
 
@@ -239,7 +239,7 @@ export function getRoleBadgeConfig(role: UserRole): {
       };
     case 'warehouse':
       return {
-        label: 'مسئول انبار و موجودی',
+        label: 'انباردار (فقط مشاهده)',
         badgeBg: 'bg-amber-100',
         badgeText: 'text-amber-800',
         borderColor: 'border-amber-200',

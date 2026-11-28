@@ -237,6 +237,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
           'سرپرست فروش و عملیات',
           'صندوق‌دار و فروشنده',
           'مسئول انبار و موجودی',
+          'انباردار (فقط مشاهده موجودی و حواله‌ها)',
           'حسابدار و تحلیلگر مالی',
         ].includes(prev.roleTitle.trim());
 
@@ -1053,7 +1054,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                     }`}
                   >
                     <div className="text-xs font-bold text-slate-800">انباردار</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">مدیریت موجودی و کالا</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">فقط مشاهده موجودی و حواله‌ها (بدون تغییر/حذف)</div>
                   </button>
 
                   <button

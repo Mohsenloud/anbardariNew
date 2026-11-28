@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { InboundReceipt, InboundReceiptItem, StoreSettings, AppUser } from '../types';
 import { toPersianDigits } from '../utils/jalali';
+import { isReadOnlyUser } from '../utils/permissions';
 import { InboundReceiptVerificationModal } from './InboundReceiptVerificationModal';
 import { InboundReceiptPrintModal } from './InboundReceiptPrintModal';
 import { 
@@ -11,6 +12,7 @@ import {
   AlertTriangle, 
   Printer, 
   Check,
+  Eye,
   X
 } from 'lucide-react';
 
@@ -34,6 +36,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
   onConfirmReceipt,
   initialSelectedReceiptId,
 }) => {
+  const isReadOnly = isReadOnlyUser(currentUser);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'confirmed' | 'has_discrepancy' | 'voice'>('all');
 
@@ -241,13 +244,13 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                         type="button"
                         onClick={() => setVerifyingReceipt(receipt)}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
-                          isPending
+                          isPending && !isReadOnly
                             ? 'bg-emerald-600 text-white'
                             : 'bg-slate-100 text-slate-700'
                         }`}
                       >
-                        <Check className="w-3 h-3" />
-                        <span>{isPending ? 'شمارش و تایید' : 'بررسی شمارش'}</span>
+                        {isReadOnly ? <Eye className="w-3 h-3" /> : <Check className="w-3 h-3" />}
+                        <span>{isReadOnly ? 'مشاهده جزئیات' : isPending ? 'شمارش و تایید' : 'بررسی شمارش'}</span>
                       </button>
 
                       <button
@@ -368,13 +371,13 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                             type="button"
                             onClick={() => setVerifyingReceipt(receipt)}
                             className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all cursor-pointer shadow-2xs ${
-                              isPending
+                              isPending && !isReadOnly
                                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                 : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
                             }`}
                           >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>{isPending ? 'شمارش و تایید' : 'ویرایش شمارش'}</span>
+                            {isReadOnly ? <Eye className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+                            <span>{isReadOnly ? 'مشاهده جزئیات' : isPending ? 'شمارش و تایید' : 'ویرایش شمارش'}</span>
                           </button>
 
                           <button
@@ -404,6 +407,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
           currentUser={currentUser}
           onClose={() => setVerifyingReceipt(null)}
           onConfirm={(receiptId, verifiedItems, notes, verifiedBy) => {
+            if (isReadOnly) return;
             onConfirmReceipt(receiptId, verifiedItems, notes, verifiedBy);
             setVerifyingReceipt(null);
           }}

@@ -484,15 +484,15 @@ const DEFAULT_INITIAL_DATA = {
       username: 'warehouse1',
       fullName: 'حسین اکبری',
       role: 'warehouse',
-      roleTitle: 'مسئول انبار و موجودی',
+      roleTitle: 'انباردار (فقط مشاهده)',
       permissions: {
         canCreateInvoice: false,
         canViewInvoices: true,
-        canCreatePurchaseInvoice: true,
+        canCreatePurchaseInvoice: false,
         canViewPurchaseInvoices: true,
         canSettleInvoices: false,
         canDeleteInvoice: false,
-        canManageInventory: true,
+        canManageInventory: false,
         canManageCustomers: false,
         canViewPayments: false,
         canViewReports: false,
@@ -1130,7 +1130,7 @@ const DEFAULT_ROLE_PERMISSIONS_SERVER: Record<string, Record<string, boolean>> =
     canViewPurchaseInvoices: true,
     canSettleInvoices: false,
     canDeleteInvoice: false,
-    canManageInventory: true,
+    canManageInventory: false,
     canManageCustomers: false,
     canViewPayments: false,
     canViewReports: false,
@@ -1178,21 +1178,23 @@ function normalizeUserPermissionsServer(role: string, perms?: Record<string, any
   }
   const p = perms && typeof perms === 'object' ? perms : {};
   const isStrictAccountant = safeRole === 'accountant';
+  const isStrictWarehouse = safeRole === 'warehouse';
+  const isStrictReadOnlyRole = isStrictAccountant || isStrictWarehouse;
   const isRestrictedFromBuyPrices = safeRole === 'cashier' || safeRole === 'warehouse';
 
   return {
-    canCreateInvoice: isStrictAccountant ? false : Boolean(p.canCreateInvoice ?? defaults.canCreateInvoice),
+    canCreateInvoice: isStrictReadOnlyRole ? false : Boolean(p.canCreateInvoice ?? defaults.canCreateInvoice),
     canViewInvoices: Boolean(p.canViewInvoices ?? defaults.canViewInvoices),
-    canCreatePurchaseInvoice: isStrictAccountant ? false : Boolean(p.canCreatePurchaseInvoice ?? defaults.canCreatePurchaseInvoice),
+    canCreatePurchaseInvoice: isStrictReadOnlyRole ? false : Boolean(p.canCreatePurchaseInvoice ?? defaults.canCreatePurchaseInvoice),
     canViewPurchaseInvoices: Boolean(
       p.canViewPurchaseInvoices ?? defaults.canViewPurchaseInvoices ?? (p.canViewInvoices || p.canManageInventory)
     ),
-    canSettleInvoices: isStrictAccountant
+    canSettleInvoices: isStrictReadOnlyRole
       ? false
       : Boolean(p.canSettleInvoices ?? defaults.canSettleInvoices ?? (p.canCreateInvoice || p.canViewReports)),
-    canDeleteInvoice: isStrictAccountant ? false : Boolean(p.canDeleteInvoice ?? defaults.canDeleteInvoice),
-    canManageInventory: isStrictAccountant ? false : Boolean(p.canManageInventory ?? defaults.canManageInventory),
-    canManageCustomers: Boolean(p.canManageCustomers ?? defaults.canManageCustomers),
+    canDeleteInvoice: isStrictReadOnlyRole ? false : Boolean(p.canDeleteInvoice ?? defaults.canDeleteInvoice),
+    canManageInventory: isStrictReadOnlyRole ? false : Boolean(p.canManageInventory ?? defaults.canManageInventory),
+    canManageCustomers: isStrictWarehouse ? false : Boolean(p.canManageCustomers ?? defaults.canManageCustomers),
     canViewPayments: Boolean(
       p.canViewPayments ??
         defaults.canViewPayments ??
@@ -1204,8 +1206,8 @@ function normalizeUserPermissionsServer(role: string, perms?: Record<string, any
       : isStrictAccountant
         ? true
         : Boolean(p.canViewBuyPrices ?? defaults.canViewBuyPrices),
-    canAccessAdmin: isStrictAccountant ? false : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
-    canManageUsers: isStrictAccountant ? false : Boolean(p.canManageUsers ?? defaults.canManageUsers),
+    canAccessAdmin: isStrictReadOnlyRole ? false : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
+    canManageUsers: isStrictReadOnlyRole ? false : Boolean(p.canManageUsers ?? defaults.canManageUsers),
   };
 }
 
@@ -1260,6 +1262,10 @@ function isAdminUser(user?: { role?: string; permissions?: Record<string, boolea
 
 function isReadOnlyAccountant(user?: { role?: string } | null): boolean {
   return Boolean(user && user.role === 'accountant');
+}
+
+function isReadOnlyRoleUser(user?: { role?: string } | null): boolean {
+  return Boolean(user && (user.role === 'accountant' || user.role === 'warehouse'));
 }
 
 function isServiceItemServer(item: any, products?: any[]): boolean {
@@ -2497,11 +2503,14 @@ const readOnlyAccountantGuard: express.RequestHandler = async (req, res, next) =
     const authUser = (req as AuthenticatedRequest).authUser;
     if (!authUser) return next();
 
-    if (isReadOnlyAccountant(authUser)) {
+    if (isReadOnlyRoleUser(authUser)) {
+      const isWarehouse = authUser.role === 'warehouse';
       return res.status(403).json({
         success: false,
-        code: 'READ_ONLY_ACCOUNTANT',
-        message: 'حساب کاربری با سطح دسترسی حسابدار فقط مجاز به مشاهده اطلاعات است و امکان ثبت، ویرایش یا حذف ندارد.',
+        code: isWarehouse ? 'READ_ONLY_WAREHOUSE' : 'READ_ONLY_ACCOUNTANT',
+        message: isWarehouse
+          ? 'حساب کاربری با سطح دسترسی انباردار فقط مجاز به مشاهده اطلاعات است و امکان ثبت، ویرایش یا حذف ندارد.'
+          : 'حساب کاربری با سطح دسترسی حسابدار فقط مجاز به مشاهده اطلاعات است و امکان ثبت، ویرایش یا حذف ندارد.',
       });
     }
 
@@ -2931,11 +2940,14 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
     setNoCacheHeaders(res);
     const incomingData = req.body;
     const authUser = (req as AuthenticatedRequest).authUser;
-    if (isReadOnlyAccountant(authUser)) {
+    if (isReadOnlyRoleUser(authUser)) {
+      const isWarehouse = authUser?.role === 'warehouse';
       return res.status(403).json({
         success: false,
-        code: 'READ_ONLY_ACCOUNTANT',
-        message: 'کاربر حسابدار فقط مجاز به مشاهده اطلاعات است و امکان تغییر داده‌ها را ندارد.',
+        code: isWarehouse ? 'READ_ONLY_WAREHOUSE' : 'READ_ONLY_ACCOUNTANT',
+        message: isWarehouse
+          ? 'کاربر انباردار فقط مجاز به مشاهده اطلاعات است و امکان تغییر داده‌ها را ندارد.'
+          : 'کاربر حسابدار فقط مجاز به مشاهده اطلاعات است و امکان تغییر داده‌ها را ندارد.',
       });
     }
     const callerIsAdmin = isAdminUser(authUser);
@@ -3628,11 +3640,14 @@ app.post('/api/db/delete-item', dbWriteLimiter, async (req, res) => {
   try {
     setNoCacheHeaders(res);
     const authUser = (req as AuthenticatedRequest).authUser;
-    if (isReadOnlyAccountant(authUser)) {
+    if (isReadOnlyRoleUser(authUser)) {
+      const isWarehouse = authUser?.role === 'warehouse';
       return res.status(403).json({
         success: false,
-        code: 'READ_ONLY_ACCOUNTANT',
-        message: 'کاربر حسابدار فقط مجاز به مشاهده اطلاعات است و امکان حذف آیتم‌ها را ندارد.',
+        code: isWarehouse ? 'READ_ONLY_WAREHOUSE' : 'READ_ONLY_ACCOUNTANT',
+        message: isWarehouse
+          ? 'کاربر انباردار فقط مجاز به مشاهده اطلاعات است و امکان حذف آیتم‌ها را ندارد.'
+          : 'کاربر حسابدار فقط مجاز به مشاهده اطلاعات است و امکان حذف آیتم‌ها را ندارد.',
       });
     }
     const { type, id } = req.body;

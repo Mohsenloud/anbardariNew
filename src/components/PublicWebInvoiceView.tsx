@@ -825,8 +825,8 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
           </h2>
 
           {storeMeta.storeName && (
-            <p className="text-xs text-slate-500 mb-1">
-              فروشنده: <strong className="text-slate-800 font-bold">{storeMeta.storeName}</strong>
+            <p className="text-xs font-bold text-slate-700 mb-1">
+              {storeMeta.storeName}
             </p>
           )}
 
@@ -1197,19 +1197,10 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
                     {settings?.tagline && (
                       <p className="text-xs text-slate-500 mt-1">{settings.tagline}</p>
                     )}
-                    {currInv.createdByName ? (
+                    {currInv.createdByPhone && (
                       <p className="text-xs text-slate-600 mt-0.5">
-                        فروشنده: <span className="font-bold text-slate-800">{currInv.createdByName}</span>
-                        {currInv.createdByPhone && (
-                          <span className="font-mono text-slate-700 mr-1.5" dir="ltr">• {toPersianDigits(currInv.createdByPhone)}</span>
-                        )}
+                        تلفن: <span className="font-mono text-slate-700" dir="ltr">{toPersianDigits(currInv.createdByPhone)}</span>
                       </p>
-                    ) : (
-                      settings?.sellerName && (
-                        <p className="text-xs text-slate-600 mt-0.5">
-                          مدیریت: <span className="font-bold">{settings.sellerName}</span>
-                        </p>
-                      )
                     )}
                   </div>
                 </div>
@@ -1259,12 +1250,6 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
                       <strong className="text-slate-800">نام شخص یا شرکت:</strong>{' '}
                       {currInv.type === 'official' ? (currInv.sellerName || settings?.sellerName || settings?.storeName || '—') : (settings?.storeName || '—')}
                     </p>
-                    {currInv.type !== 'official' && currInv.createdByName && (
-                      <p>
-                        <strong className="text-slate-800">فروشنده:</strong>{' '}
-                        <span className="font-bold text-slate-900">{currInv.createdByName}</span>
-                      </p>
-                    )}
                     {currInv.type !== 'official' && currInv.createdByPhone && (
                       <p>
                         <strong className="text-slate-800">تلفن:</strong>{' '}
@@ -1553,9 +1538,6 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
                     <p className="font-medium text-slate-700">{cleanInvoiceNotes(settings?.invoiceFooterText)}</p>
                   )}
                   <p className="text-[11px] text-slate-400">
-                    {currInv.createdByName ? (
-                      <>تنظیم و صدور توسط <strong className="text-slate-600">{currInv.createdByName}</strong> • </>
-                    ) : null}
                     صادر شده توسط سامانه هوشمند فاکتور و انبارداری سپهر • تاریخ مشاهده: {toPersianDigits(new Date().toLocaleDateString('fa-IR'))}
                   </p>
                 </div>

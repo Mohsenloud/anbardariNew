@@ -3,6 +3,7 @@ import { Product, ProductVariant, Customer, Invoice, InvoiceItem, StoreSettings,
 import { getCurrentJalaliDate, formatPrice, toPersianDigits, toEnglishDigits, formatNumber, formatThousands } from '../utils/jalali';
 import { confirmAction } from '../utils/confirmDialog';
 import { canUserViewBuyPrices } from '../utils/storage';
+import { isReadOnlyUser } from '../utils/permissions';
 import { NumericInput } from './NumericInput';
 import { 
   Plus, 
@@ -98,7 +99,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
   const isEditing = !!editingInvoice;
   const canEditCatalogProducts =
     !currentUser ||
-    (currentUser.role !== 'accountant' &&
+    (!isReadOnlyUser(currentUser) &&
       (currentUser.role === 'admin' ||
         Boolean(currentUser.permissions?.canAccessAdmin || currentUser.permissions?.canManageInventory)));
 

@@ -48,6 +48,7 @@ interface DirectTransfersListProps {
   products: Product[];
   settings: StoreSettings;
   currentUserName?: string;
+  isReadOnly?: boolean;
   onSaveDispatch: (data: Omit<DirectTransfer, 'id' | 'createdAt'>) => void;
   onUpdateTransfer?: (transferId: string, updates: Partial<DirectTransfer>) => void;
   onCompleteWithoutReturn?: (transferId: string, reasonNote?: string) => void;
@@ -68,6 +69,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
   products,
   settings,
   currentUserName,
+  isReadOnly = false,
   onSaveDispatch,
   onUpdateTransfer,
   onCompleteWithoutReturn,
@@ -461,17 +463,19 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingTransfer(null);
-                  setIsDispatchModalOpen(true);
-                }}
-                className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>ثبت برگه جدید (امانی / تعمیرات)</span>
-              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingTransfer(null);
+                    setIsDispatchModalOpen(true);
+                  }}
+                  className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>ثبت برگه جدید (امانی / تعمیرات)</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -513,17 +517,19 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
             <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
               از این بخش می‌توانید خروج کالاها یا دستگاه‌های کارگاهی را برای تعمیر، سرویس، امانی نزد مشتری یا مصرف داخلی ثبت کرده و بازگشت آن‌ها به انبار را مرحله‌به‌مرحله کنترل نمایید.
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingTransfer(null);
-                setIsDispatchModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer mt-1"
-            >
-              <Plus className="w-4 h-4" />
-              <span>ثبت اولین برگه امانی یا تعمیرات</span>
-            </button>
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingTransfer(null);
+                  setIsDispatchModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer mt-1"
+              >
+                <Plus className="w-4 h-4" />
+                <span>ثبت اولین برگه امانی یا تعمیرات</span>
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -583,7 +589,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="flex items-center gap-1.5">
-                        {isPendingReturn && transfer.isReturnable && (
+                        {!isReadOnly && isPendingReturn && transfer.isReturnable && (
                           <button
                             type="button"
                             onClick={() => setReturnModalTransfer(transfer)}
@@ -604,17 +610,19 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingTransfer(transfer);
-                            setIsDispatchModalOpen(true);
-                          }}
-                          className="p-1.5 text-slate-500 hover:text-amber-700 hover:bg-amber-50 rounded-lg cursor-pointer"
-                          title="ویرایش"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTransfer(transfer);
+                              setIsDispatchModalOpen(true);
+                            }}
+                            className="p-1.5 text-slate-500 hover:text-amber-700 hover:bg-amber-50 rounded-lg cursor-pointer"
+                            title="ویرایش"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -626,14 +634,16 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                         >
                           <Printer className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setTransferToDelete(transfer)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                          title="حذف"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => setTransferToDelete(transfer)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                            title="حذف"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -838,7 +848,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex flex-col gap-1.5 items-stretch">
-                            {isPendingReturn && transfer.isReturnable && (
+                            {!isReadOnly && isPendingReturn && transfer.isReturnable && (
                               <button
                                 type="button"
                                 onClick={() => setReturnModalTransfer(transfer)}
@@ -860,17 +870,19 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                                 <span>جزئیات</span>
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingTransfer(transfer);
-                                  setIsDispatchModalOpen(true);
-                                }}
-                                className="p-1.5 text-slate-500 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
-                                title="ویرایش برگه"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
+                              {!isReadOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingTransfer(transfer);
+                                    setIsDispatchModalOpen(true);
+                                  }}
+                                  className="p-1.5 text-slate-500 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
+                                  title="ویرایش برگه"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
 
                               <button
                                 type="button"
@@ -884,14 +896,16 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                                 <Printer className="w-3.5 h-3.5" />
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={() => setTransferToDelete(transfer)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                title="حذف برگه"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {!isReadOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTransferToDelete(transfer)}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                  title="حذف برگه"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -1131,8 +1145,9 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
             {/* Footer Actions */}
             <div className="bg-slate-50 border-t border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 flex-wrap">
-                {(activeDetailTransfer.status === 'dispatched' ||
-                  activeDetailTransfer.status === 'partially_returned') &&
+                {!isReadOnly &&
+                  (activeDetailTransfer.status === 'dispatched' ||
+                    activeDetailTransfer.status === 'partially_returned') &&
                   activeDetailTransfer.isReturnable && (
                     <button
                       type="button"
@@ -1146,8 +1161,9 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                     </button>
                   )}
 
-                {(activeDetailTransfer.status === 'dispatched' ||
-                  activeDetailTransfer.status === 'partially_returned') &&
+                {!isReadOnly &&
+                  (activeDetailTransfer.status === 'dispatched' ||
+                    activeDetailTransfer.status === 'partially_returned') &&
                   onCompleteWithoutReturn && (
                     <button
                       type="button"
@@ -1164,18 +1180,20 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingTransfer(activeDetailTransfer);
-                    setDetailModalTransfer(null);
-                    setIsDispatchModalOpen(true);
-                  }}
-                  className="flex items-center gap-1 px-3 py-2 bg-white hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-300 rounded-xl text-xs font-bold cursor-pointer"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>ویرایش</span>
-                </button>
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingTransfer(activeDetailTransfer);
+                      setDetailModalTransfer(null);
+                      setIsDispatchModalOpen(true);
+                    }}
+                    className="flex items-center gap-1 px-3 py-2 bg-white hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>ویرایش</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1195,7 +1213,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
       )}
 
       {/* Complete Without Return Confirmation Modal */}
-      {transferToComplete && onCompleteWithoutReturn && (
+      {!isReadOnly && transferToComplete && onCompleteWithoutReturn && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white rounded-2xl p-5 max-w-md w-full shadow-xl border border-slate-200 text-slate-800 space-y-4">
             <div className="flex items-center gap-3 text-slate-800">
@@ -1252,7 +1270,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
       )}
 
       {/* Dispatch / Edit Modal */}
-      {isDispatchModalOpen && (
+      {!isReadOnly && isDispatchModalOpen && (
         <DirectTransferModal
           isOpen={isDispatchModalOpen}
           onClose={() => {
@@ -1271,7 +1289,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
       )}
 
       {/* Return Modal */}
-      {returnModalTransfer && (
+      {!isReadOnly && returnModalTransfer && (
         <DirectTransferReturnModal
           isOpen={!!returnModalTransfer}
           onClose={() => setReturnModalTransfer(null)}
@@ -1297,7 +1315,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
       )}
 
       {/* Delete Confirmation Modal */}
-      {transferToDelete && (
+      {!isReadOnly && transferToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white rounded-2xl p-5 max-w-md w-full shadow-xl border border-slate-200 text-slate-800 space-y-4">
             <div className="flex items-center gap-3 text-rose-600">

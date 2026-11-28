@@ -3,6 +3,7 @@ import { Invoice, StoreSettings, AppUser, ExitSlipData, PrintLayoutSettings, DEF
 import { toPersianDigits, getCurrentJalaliTime, toEnglishDigits } from '../utils/jalali';
 import { exportElementToPdf, printElementDirectly, printElementInNewWindow, generatePdfBlob } from '../utils/pdfHelper';
 import { StorageService } from '../utils/storage';
+import { isReadOnlyUser } from '../utils/permissions';
 import { TelegramSendPdfModal } from './TelegramSendPdfModal';
 import { formatExitSlipTelegramCaption } from '../utils/telegramService';
 import { getPrintLayoutCssVariables, getPrintLayoutCssRules } from '../utils/printLayoutHelper';
@@ -156,6 +157,7 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
   onUpdateSettings,
   onClose,
 }) => {
+  const isReadOnly = isReadOnlyUser(currentUser);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [showDeliveryModal, setShowDeliveryModal] = useState(false);
   const [showWarehouseConfigModal, setShowWarehouseConfigModal] = useState(false);
@@ -258,6 +260,7 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
 
   const handleSaveOriginWarehouse = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReadOnly) return;
     const updatedSettings: StoreSettings = {
       ...settings,
       originWarehouseName: originWarehouseFormData.originWarehouseName.trim() || 'انبار مرکزی سپهر',
@@ -338,8 +341,10 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
 
   // 1. PRINT HANDLER
   const handlePrint = (mode: 'new-window' | 'direct' = 'new-window') => {
-    // 1. Record print log in storage, explicitly preserving driver and vehicle info
-    onRecordPrint(slipLog);
+    // 1. Record print log in storage, explicitly preserving driver and vehicle info (skipped for read-only users)
+    if (!isReadOnly) {
+      onRecordPrint(slipLog);
+    }
     
     const printOptions = {
       pageSize,
@@ -380,7 +385,9 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
       setIsExportingPdf(true);
       // Yield to browser paint cycle so loading spinner and feedback appear instantly (0ms delay)
       await new Promise((resolve) => setTimeout(resolve, 25));
-      onRecordPrint(slipLog);
+      if (!isReadOnly) {
+        onRecordPrint(slipLog);
+      }
       
       const tplPrefix = template === 'simple' ? 'ساده_' : '';
       const filename = `برگه_خروج_انبار_فاکتور_${invoice.invoiceNumber}_${tplPrefix}${pageSize}_${orientation}`;
@@ -581,20 +588,22 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
             {/* Essential Action Tools: Delivery Status, PDF, Print, Close */}
             <div className="flex items-center gap-1.5 shrink-0">
               {/* Delivery Status / Register Button */}
-              <button
-                type="button"
-                id="exit-slip-header-delivery-btn"
-                onClick={() => setShowDeliveryModal(true)}
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95 shrink-0 ${
-                  slipLog.isDelivered 
-                    ? 'bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/50' 
-                    : 'bg-amber-600 hover:bg-amber-500 text-white'
-                }`}
-                title="ثبت مشخصات خودرو، راننده و وضعیت تحویل"
-              >
-                <Truck className="w-3.5 h-3.5" />
-                <span className="whitespace-nowrap">{slipLog.isDelivered ? 'تحویل شد' : 'ثبت تحویل'}</span>
-              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  id="exit-slip-header-delivery-btn"
+                  onClick={() => setShowDeliveryModal(true)}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95 shrink-0 ${
+                    slipLog.isDelivered 
+                      ? 'bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/50' 
+                      : 'bg-amber-600 hover:bg-amber-500 text-white'
+                  }`}
+                  title="ثبت مشخصات خودرو، راننده و وضعیت تحویل"
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                  <span className="whitespace-nowrap">{slipLog.isDelivered ? 'تحویل شد' : 'ثبت تحویل'}</span>
+                </button>
+              )}
 
               {/* PDF Button */}
               <button
@@ -747,25 +756,27 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
               {/* Group 3: Warehouse & Auxiliary Actions */}
               <div className="flex items-center gap-1.5 shrink-0">
                 {/* Origin Warehouse Button */}
-                <button
-                  type="button"
-                  id="exit-slip-header-warehouse-settings-btn"
-                  onClick={() => {
-                    setOriginWarehouseFormData({
-                      originWarehouseName: settings.originWarehouseName || 'انبار مرکزی سپهر',
-                      originWarehouseCode: settings.originWarehouseCode || 'WH-01',
-                      originWarehouseAddress: settings.originWarehouseAddress || '',
-                      originWarehousePhone: settings.originWarehousePhone || '',
-                      originWarehouseManager: settings.originWarehouseManager || '',
-                    });
-                    setShowWarehouseConfigModal(true);
-                  }}
-                  className="flex items-center gap-1 bg-slate-700 hover:bg-slate-600 text-slate-200 hover:text-white px-2 py-1 rounded-lg border border-slate-600 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  title="تنظیمات انبار مبدأ"
-                >
-                  <Warehouse className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden xs:inline">انبار مبدأ</span>
-                </button>
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    id="exit-slip-header-warehouse-settings-btn"
+                    onClick={() => {
+                      setOriginWarehouseFormData({
+                        originWarehouseName: settings.originWarehouseName || 'انبار مرکزی سپهر',
+                        originWarehouseCode: settings.originWarehouseCode || 'WH-01',
+                        originWarehouseAddress: settings.originWarehouseAddress || '',
+                        originWarehousePhone: settings.originWarehousePhone || '',
+                        originWarehouseManager: settings.originWarehouseManager || '',
+                      });
+                      setShowWarehouseConfigModal(true);
+                    }}
+                    className="flex items-center gap-1 bg-slate-700 hover:bg-slate-600 text-slate-200 hover:text-white px-2 py-1 rounded-lg border border-slate-600 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    title="تنظیمات انبار مبدأ"
+                  >
+                    <Warehouse className="w-3.5 h-3.5 text-amber-400" />
+                    <span className="hidden xs:inline">انبار مبدأ</span>
+                  </button>
+                )}
 
                 {/* History Button */}
                 <button
@@ -1370,24 +1381,26 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
                           ({toPersianDigits(settings.originWarehouseCode)})
                         </span>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOriginWarehouseFormData({
-                            originWarehouseName: settings.originWarehouseName || 'انبار مرکزی سپهر',
-                            originWarehouseCode: settings.originWarehouseCode || 'WH-01',
-                            originWarehouseAddress: settings.originWarehouseAddress || '',
-                            originWarehousePhone: settings.originWarehousePhone || '',
-                            originWarehouseManager: settings.originWarehouseManager || '',
-                          });
-                          setShowWarehouseConfigModal(true);
-                        }}
-                        data-html2canvas-ignore="true"
-                        className="no-print no-pdf print:hidden text-[10px] text-blue-600 hover:text-blue-800 underline mr-1 cursor-pointer"
-                        title="ویرایش مشخصات انبار مبدأ"
-                      >
-                        ویرایش
-                      </button>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOriginWarehouseFormData({
+                              originWarehouseName: settings.originWarehouseName || 'انبار مرکزی سپهر',
+                              originWarehouseCode: settings.originWarehouseCode || 'WH-01',
+                              originWarehouseAddress: settings.originWarehouseAddress || '',
+                              originWarehousePhone: settings.originWarehousePhone || '',
+                              originWarehouseManager: settings.originWarehouseManager || '',
+                            });
+                            setShowWarehouseConfigModal(true);
+                          }}
+                          data-html2canvas-ignore="true"
+                          className="no-print no-pdf print:hidden text-[10px] text-blue-600 hover:text-blue-800 underline mr-1 cursor-pointer"
+                          title="ویرایش مشخصات انبار مبدأ"
+                        >
+                          ویرایش
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1494,14 +1507,16 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
                           <span className="text-slate-400 italic">ثبت نشده</span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowDeliveryModal(true)}
-                        data-html2canvas-ignore="true"
-                        className="no-print no-pdf print:hidden text-[10px] text-blue-600 hover:text-blue-800 underline cursor-pointer"
-                      >
-                        {slipLog.vehicleInfo ? 'ویرایش' : 'ثبت خودرو'}
-                      </button>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => setShowDeliveryModal(true)}
+                          data-html2canvas-ignore="true"
+                          className="no-print no-pdf print:hidden text-[10px] text-blue-600 hover:text-blue-800 underline cursor-pointer"
+                        >
+                          {slipLog.vehicleInfo ? 'ویرایش' : 'ثبت خودرو'}
+                        </button>
+                      )}
                     </div>
 
                     {slipLog.deliveryNotes && (
@@ -2182,7 +2197,7 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
       )}
 
       {/* Exit Slip Delivery Modal (for quick confirmation from inside print view) */}
-      {showDeliveryModal && (
+      {!isReadOnly && showDeliveryModal && (
         <ExitSlipDeliveryModal
           isOpen={showDeliveryModal}
           invoice={invoice}
@@ -2204,7 +2219,7 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
       )}
 
       {/* Origin Warehouse Settings Modal (Quick Edit by Management) */}
-      {showWarehouseConfigModal && (
+      {!isReadOnly && showWarehouseConfigModal && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs font-['Vazirmatn']">
           <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden border border-slate-200 animate-scaleUp">
             <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between border-b border-slate-800">

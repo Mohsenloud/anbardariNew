@@ -444,8 +444,8 @@ export function formatInvoiceTelegramCaption(invoice: Invoice, settings?: StoreS
   const lines: string[] = [
     `🧾 <b>${invoice.isProforma ? 'پیش‌فاکتور' : 'فاکتور فروش'} شماره ${toPersianDigits(invoice.invoiceNumber)}</b>`,
     `🏢 <b>فروشگاه:</b> ${store}`,
-    creatorInfo.hasCreator
-      ? `👨‍💼 <b>فروشنده:</b> ${creatorInfo.name}${creatorInfo.phone ? ` — ${toPersianDigits(creatorInfo.phone)}` : ''}`
+    creatorInfo.hasCreator && creatorInfo.phone
+      ? `☎️ <b>تلفن:</b> ${toPersianDigits(creatorInfo.phone)}`
       : '',
     `👤 <b>خریدار:</b> ${invoice.customerName}`,
   ].filter(Boolean);
@@ -576,8 +576,8 @@ export function formatInvoiceTextReport(invoice: Invoice, settings?: StoreSettin
     `▫️ خریدار: <b>${invoice.customerName}</b>`,
     invoice.customerPhone ? `▫️ تلفن: <code>${toPersianDigits(invoice.customerPhone)}</code>` : '',
     `▫️ تاریخ صدور: ${toPersianDigits(invoice.date)}`,
-    creatorInfo.hasCreator
-      ? `▫️ فروشنده: <b>${creatorInfo.name}</b>${creatorInfo.phone ? ` — تلفن: <code>${toPersianDigits(creatorInfo.phone)}</code>` : ''}`
+    creatorInfo.hasCreator && creatorInfo.phone
+      ? `▫️ تلفن بخش فروش: <code>${toPersianDigits(creatorInfo.phone)}</code>`
       : '',
     ...(itemsLines.length > 0 ? itemsLines : [`▫️ تعداد اقلام: ${toPersianDigits(invoice.items?.length || 0)} قلم کالا`]),
     `▫️ مبلغ کل فاکتور: <b>${toPersianDigits(formatPrice(invoice.finalTotal))} ${currency}</b>`,
@@ -660,8 +660,8 @@ export function formatProformaTextReport(invoice: Invoice, settings?: StoreSetti
     `▫️ مشتری: <b>${invoice.customerName}</b>`,
     invoice.customerPhone ? `▫️ تلفن: <code>${toPersianDigits(invoice.customerPhone)}</code>` : '',
     `▫️ تاریخ صدور: ${toPersianDigits(invoice.date)}`,
-    creatorInfo.hasCreator
-      ? `▫️ فروشنده: <b>${creatorInfo.name}</b>${creatorInfo.phone ? ` — تلفن: <code>${toPersianDigits(creatorInfo.phone)}</code>` : ''}`
+    creatorInfo.hasCreator && creatorInfo.phone
+      ? `▫️ تلفن بخش فروش: <code>${toPersianDigits(creatorInfo.phone)}</code>`
       : '',
     ...(itemsLines.length > 0 ? itemsLines : [`▫️ تعداد اقلام: ${toPersianDigits(invoice.items.length)} قلم کالا`]),
     `▫️ مبلغ برآورد: <b>${toPersianDigits(formatPrice(invoice.finalTotal))} ${currency}</b>`,

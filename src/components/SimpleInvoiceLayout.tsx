@@ -161,14 +161,6 @@ export const SimpleInvoiceLayout: React.FC<SimpleInvoiceLayoutProps> = ({
                   <span className="font-bold text-slate-800">{toPersianDigits(invoice.dueDate)}</span>
                 </div>
               )}
-              {creatorInfo.hasCreator && (
-                <div className="flex justify-between items-center gap-2 pt-0.5 border-t border-slate-200/80">
-                  <span className="text-slate-600 font-medium">فروشنده:</span>
-                  <span className="font-bold text-slate-900">
-                    {creatorInfo.name}
-                  </span>
-                </div>
-              )}
             </div>
           </div>
         </div>
@@ -195,14 +187,6 @@ export const SimpleInvoiceLayout: React.FC<SimpleInvoiceLayoutProps> = ({
                     : (settings.storeName || invoice.sellerName || 'فروشگاه')}
                 </span>
               </div>
-              {invoice.type !== 'official' && creatorInfo.hasCreator && (
-                <div className="grid grid-cols-[68px_1fr] items-start gap-1">
-                  <span className="text-slate-600 font-medium">فروشنده:</span>
-                  <span className="font-bold text-slate-900 truncate">
-                    {creatorInfo.name}
-                  </span>
-                </div>
-              )}
               {(invoice.sellerEconomicCode || (invoice.type === 'official' && settings.economicCode)) && (
                 <div className="grid grid-cols-[68px_1fr] items-start gap-1">
                   <span className="text-slate-600 font-medium">کد اقتصادی:</span>
@@ -525,9 +509,6 @@ export const SimpleInvoiceLayout: React.FC<SimpleInvoiceLayoutProps> = ({
             <div className={`border border-slate-300 rounded-lg p-2 bg-slate-50/70 flex flex-col justify-between ${signatureHeight}`}>
               <div>
                 <div className="font-black text-slate-900">مهر و امضای فروشنده</div>
-                <div className="text-slate-700 font-bold mt-0.5 text-[9px] sm:text-[10px]">
-                  {creatorInfo.hasCreator ? creatorInfo.name : settings.storeName}
-                </div>
                 {creatorInfo.hasCreator && creatorInfo.phone && (
                   <div className="text-slate-500 font-mono text-[8.5px]" dir="ltr">
                     {toPersianDigits(creatorInfo.phone)}

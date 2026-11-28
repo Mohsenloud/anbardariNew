@@ -21,6 +21,7 @@ import {
 } from '../utils/jalali';
 import { isServiceItem } from '../utils/serviceHelper';
 import { StorageService, canUserViewBuyPrices } from '../utils/storage';
+import { isTabPermitted, isReadOnlyUser } from '../utils/permissions';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { PurchaseInvoiceViewModal } from './PurchaseInvoiceViewModal';
 import { SmartPagination, paginateArray } from './SmartPagination';
@@ -1897,13 +1898,13 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
                       </span>
                     </div>
                   </div>
-                  {(!currentUser || currentUser.permissions.canManageInventory) && (
+                  {(!currentUser || isTabPermitted('inventory', currentUser, settings)) && (
                     <button
                       type="button"
                       onClick={onOpenInventory}
                       className="text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-xl transition-colors cursor-pointer shrink-0"
                     >
-                      مدیریت انبار
+                      {isReadOnlyUser(currentUser) ? 'مشاهده انبار' : 'مدیریت انبار'}
                     </button>
                   )}
                 </div>

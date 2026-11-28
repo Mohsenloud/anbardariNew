@@ -2,6 +2,7 @@ import React from 'react';
 import { Invoice, ExitSlipData, StoreSettings, AppUser } from '../types';
 import { toPersianDigits } from '../utils/jalali';
 import { isServiceItem } from '../utils/serviceHelper';
+import { isReadOnlyUser } from '../utils/permissions';
 import { 
   X, 
   Printer, 
@@ -40,6 +41,7 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
   invoice,
   slipLog,
   settings,
+  currentUser,
   onClose,
   onPrint,
   onOpenDeliveryModal,
@@ -48,6 +50,8 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
   onToggleDelivery,
 }) => {
   if (!isOpen || !invoice) return null;
+
+  const isReadOnly = isReadOnlyUser(currentUser);
 
   const isDelivered = Boolean(slipLog.isDelivered);
   const isPrinted = slipLog.printCount > 0;
@@ -131,7 +135,7 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
                   <Clock className="w-4 h-4 text-slate-600" />
                   <span>وضعیت تحویل فیزیکی:</span>
                 </div>
-                {onToggleDelivery && (
+                {onToggleDelivery && !isReadOnly && (
                   <button
                     type="button"
                     onClick={() => onToggleDelivery(invoice.id)}
@@ -195,14 +199,16 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
                 <Truck className="w-4 h-4 text-blue-600" />
                 <span>مشخصات راننده، خودرو و بارگیری</span>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenDeliveryModal(invoice)}
-                className="px-3 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-blue-300 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>{isDelivered || slipLog.vehicleInfo ? 'ویرایش مشخصات ماشین' : 'ثبت راننده و خودرو'}</span>
-              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDeliveryModal(invoice)}
+                  className="px-3 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-blue-300 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>{isDelivered || slipLog.vehicleInfo ? 'ویرایش مشخصات ماشین' : 'ثبت راننده و خودرو'}</span>
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -321,14 +327,16 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => onOpenDeliveryModal(invoice)}
-              className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Truck className="w-4 h-4 text-blue-600" />
-              <span>مشخصات ماشین و تحویل</span>
-            </button>
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={() => onOpenDeliveryModal(invoice)}
+                className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Truck className="w-4 h-4 text-blue-600" />
+                <span>مشخصات ماشین و تحویل</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

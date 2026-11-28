@@ -1724,7 +1724,7 @@ export default function App() {
     // اگر صرفاً تغییر وضعیت تسویه فاکتور موجود باشد، دسترسی canSettleInvoices نیز مجاز است.
     if (currentUser && currentUser.role !== 'admin') {
       const canCreatePurchase =
-        currentUser.role !== 'accountant' &&
+        !isReadOnlyUser(currentUser) &&
         Boolean(currentUser.permissions.canCreatePurchaseInvoice);
       const canSettle = Boolean(
         currentUser.permissions.canSettleInvoices ??
@@ -1861,7 +1861,7 @@ export default function App() {
   };
 
   const handleDeletePurchaseInvoice = (invoiceId: string) => {
-    if (currentUser && currentUser.role !== 'admin' && !currentUser.permissions.canDeleteInvoice) {
+    if (currentUser && (isReadOnlyUser(currentUser) || (currentUser.role !== 'admin' && !currentUser.permissions.canDeleteInvoice))) {
       showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز حذف فاکتور خرید را ندارد.');
       return;
     }
@@ -2561,7 +2561,7 @@ export default function App() {
               }
             }}
             onOpenInventory={() => {
-              if (currentUser?.permissions.canManageInventory) {
+              if (isTabPermitted('inventory', currentUser, settings)) {
                 setActiveTab('inventory');
               }
             }}
@@ -2623,12 +2623,12 @@ export default function App() {
           settings={settings}
           onClose={() => setViewingInvoice(null)}
           onEditInvoice={
-            currentUser?.role === 'admin' || currentUser?.permissions.canCreateInvoice
+            !isReadOnlyUser(currentUser) && (currentUser?.role === 'admin' || currentUser?.permissions.canCreateInvoice)
               ? handleStartEditInvoice
               : undefined
           }
           onConvertProforma={
-            currentUser?.role === 'admin' || currentUser?.permissions.canCreateInvoice
+            !isReadOnlyUser(currentUser) && (currentUser?.role === 'admin' || currentUser?.permissions.canCreateInvoice)
               ? (inv) => {
                   const success = handleConvertProforma(inv);
                   if (success !== false) {

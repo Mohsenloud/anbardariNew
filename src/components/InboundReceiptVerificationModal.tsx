@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { InboundReceipt, InboundReceiptItem, AppUser } from '../types';
 import { toPersianDigits, getCurrentJalaliDate } from '../utils/jalali';
 import { StorageService } from '../utils/storage';
+import { isReadOnlyUser } from '../utils/permissions';
 import { NumericInput } from './NumericInput';
 import { 
   CheckCircle2, 
@@ -38,6 +39,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
   onConfirm,
   onPrint,
 }) => {
+  const isReadOnly = isReadOnlyUser(currentUser);
   const [items, setItems] = useState<InboundReceiptItem[]>(() => {
     return receipt.items.map((item) => ({
       ...item,
@@ -135,6 +137,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReadOnly) return;
     onConfirm(receipt.id, items, warehouseNotes, verifiedByName);
   };
 
@@ -150,7 +153,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm sm:text-base font-black text-white">
-                  <span>شمارش و تایید ورود کالا به انبار</span>
+                  <span>{isReadOnly ? 'مشاهده جزئیات حواله ورود کالا' : 'شمارش و تایید ورود کالا به انبار'}</span>
                 </h2>
                 <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-lg bg-slate-800 text-emerald-300 border border-slate-700">
                   #{toPersianDigits(receipt.receiptNumber)}
@@ -231,7 +234,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
               </span>
             </div>
 
-            {hasDiscrepancy && (
+            {hasDiscrepancy && !isReadOnly && (
               <button
                 type="button"
                 onClick={handleAutoMatchAll}
@@ -302,9 +305,10 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                           <div className="flex items-center gap-1.5 pt-0.5">
                             <Link2 className="w-3 h-3 text-slate-400 shrink-0" />
                             <select
+                              disabled={isReadOnly}
                               value={catalogProducts.some((p) => p.id === item.productId) ? item.productId : ''}
                               onChange={(e) => handleLinkCatalogProduct(idx, e.target.value)}
-                              className="w-full max-w-[230px] text-[11px] bg-white border border-slate-300 rounded-md px-2 py-1 text-slate-700 outline-none focus:border-emerald-500"
+                              className="w-full max-w-[230px] text-[11px] bg-white border border-slate-300 rounded-md px-2 py-1 text-slate-700 outline-none focus:border-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed"
                             >
                               <option value="">-- انتخاب کالای متناظر در انبار --</option>
                               {catalogProducts.map((prod) => (
@@ -329,29 +333,35 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                     <div className="sm:col-span-3 flex items-center justify-between sm:justify-center gap-2">
                       <span className="sm:hidden text-[11px] text-slate-500 font-medium">تعداد تحویلی:</span>
                       <div className="inline-flex items-center bg-white rounded-lg border border-slate-300 overflow-hidden shadow-2xs">
-                        <button
-                          type="button"
-                          onClick={() => handleQuantityChange(idx, item.receivedQuantity - 1)}
-                          className="w-7 h-7 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-700 font-bold border-l border-slate-200 flex items-center justify-center cursor-pointer"
-                        >
-                          -
-                        </button>
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuantityChange(idx, item.receivedQuantity - 1)}
+                            className="w-7 h-7 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-700 font-bold border-l border-slate-200 flex items-center justify-center cursor-pointer"
+                          >
+                            -
+                          </button>
+                        )}
                         <div className="w-16">
                           <NumericInput
                             min={0}
+                            disabled={isReadOnly}
+                            readOnly={isReadOnly}
                             value={item.receivedQuantity}
                             onChange={(num) => handleQuantityChange(idx, num)}
                             textAlign="center"
-                            className="w-full text-center py-1 font-mono font-black text-xs text-slate-900 focus:outline-none"
+                            className="w-full text-center py-1 font-mono font-black text-xs text-slate-900 focus:outline-none disabled:bg-slate-50"
                           />
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleQuantityChange(idx, item.receivedQuantity + 1)}
-                          className="w-7 h-7 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-700 font-bold border-r border-slate-200 flex items-center justify-center cursor-pointer"
-                        >
-                          +
-                        </button>
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuantityChange(idx, item.receivedQuantity + 1)}
+                            className="w-7 h-7 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-700 font-bold border-r border-slate-200 flex items-center justify-center cursor-pointer"
+                          >
+                            +
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -385,10 +395,12 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                       <input
                         type="text"
                         required
+                        disabled={isReadOnly}
+                        readOnly={isReadOnly}
                         value={item.discrepancyReason || ''}
                         onChange={(e) => handleReasonChange(idx, e.target.value)}
                         placeholder="علت کسری یا مازاد را بنویسید (الزامی)..."
-                        className="flex-1 text-xs px-2.5 py-1 rounded-lg border border-rose-300 bg-white focus:outline-none focus:ring-1 focus:ring-rose-500 text-slate-800"
+                        className="flex-1 text-xs px-2.5 py-1 rounded-lg border border-rose-300 bg-white focus:outline-none focus:ring-1 focus:ring-rose-500 text-slate-800 disabled:bg-slate-50"
                       />
                     </div>
                   )}
@@ -408,10 +420,12 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                 <input
                   type="text"
                   required
+                  disabled={isReadOnly}
+                  readOnly={isReadOnly}
                   value={verifiedByName}
                   onChange={(e) => setVerifiedByName(e.target.value)}
                   placeholder="نام و نام خانوادگی انباردار"
-                  className="flex-1 max-w-xs text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-bold text-slate-800"
+                  className="flex-1 max-w-xs text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-bold text-slate-800 disabled:bg-slate-100"
                 />
               </div>
 
@@ -421,7 +435,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                 className="text-xs font-bold text-slate-600 hover:text-slate-900 flex items-center gap-1 cursor-pointer self-start sm:self-auto"
               >
                 <FileText className="w-3.5 h-3.5 text-slate-400" />
-                <span>{showOptionalNotes ? 'بستن توضیحات تکمیلی' : '+ افزودن یادداشت یا شماره بارنامه'}</span>
+                <span>{showOptionalNotes ? 'بستن توضیحات تکمیلی' : isReadOnly ? 'مشاهده توضیحات تکمیلی' : '+ افزودن یادداشت یا شماره بارنامه'}</span>
                 {showOptionalNotes ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
             </div>
@@ -430,10 +444,12 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
               <div className="pt-1 animate-in fade-in duration-100">
                 <input
                   type="text"
+                  disabled={isReadOnly}
+                  readOnly={isReadOnly}
                   value={warehouseNotes}
                   onChange={(e) => setWarehouseNotes(e.target.value)}
-                  placeholder="توضیحات انباردار (شماره بارنامه، نام راننده، وضعیت بسته‌بندی و...)"
-                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-slate-800"
+                  placeholder={isReadOnly ? 'بدون توضیحات' : 'توضیحات انباردار (شماره بارنامه، نام راننده، وضعیت بسته‌بندی و...)'}
+                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-slate-800 disabled:bg-slate-100"
                 />
               </div>
             )}
@@ -487,23 +503,25 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                 onClick={onClose}
                 className="px-3.5 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-bold text-xs transition-colors cursor-pointer"
               >
-                انصراف
+                {isReadOnly ? 'بستن' : 'انصراف'}
               </button>
-              <button
-                type="submit"
-                className={`flex items-center gap-1.5 px-5 py-2 rounded-xl font-black text-xs sm:text-sm text-white shadow-sm transition-all active:scale-95 cursor-pointer ${
-                  hasDiscrepancy
-                    ? 'bg-amber-600 hover:bg-amber-700'
-                    : 'bg-emerald-600 hover:bg-emerald-700'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>
-                  {hasDiscrepancy
-                    ? 'تأیید شمارش (با مغایرت) و ورود به انبار'
-                    : 'تأیید نهایی و افزایش موجودی انبار'}
-                </span>
-              </button>
+              {!isReadOnly && (
+                <button
+                  type="submit"
+                  className={`flex items-center gap-1.5 px-5 py-2 rounded-xl font-black text-xs sm:text-sm text-white shadow-sm transition-all active:scale-95 cursor-pointer ${
+                    hasDiscrepancy
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {hasDiscrepancy
+                      ? 'تأیید شمارش (با مغایرت) و ورود به انبار'
+                      : 'تأیید نهایی و افزایش موجودی انبار'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </form>

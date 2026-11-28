@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Product, ProductVariant, StockMovement, StoreSettings, AppUser, Invoice, ExitSlipData, InboundReceipt, InboundReceiptItem, DirectTransfer, Customer } from '../types';
 import { toPersianDigits, toEnglishDigits, getCurrentJalaliDate, getCurrentJalaliTime, formatPrice, formatNumber, formatThousands } from '../utils/jalali';
 import { StorageService, canUserViewBuyPrices, normalizeCategoryName, categoryKey } from '../utils/storage';
+import { isReadOnlyUser } from '../utils/permissions';
 import { exportProductsToExcel, exportExitSlipsListToExcel } from '../utils/excelHelper';
 import { ExcelImportModal } from './ExcelImportModal';
 import { ExitSlipModal } from './ExitSlipModal';
@@ -111,6 +112,13 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   onUpdateSettings,
   onToast,
 }) => {
+  const isReadOnly = isReadOnlyUser(currentUser);
+  const canMutateInventory =
+    !isReadOnly &&
+    (!currentUser ||
+      currentUser.role === 'admin' ||
+      Boolean(currentUser.permissions?.canAccessAdmin || currentUser.permissions?.canManageInventory));
+
   const [activeSubTab, setActiveSubTab] = useState<'items' | 'inbound-receipts' | 'exit-slips' | 'direct-transfers' | 'movements'>(() => {
     if (selectedInboundReceiptId) return 'inbound-receipts';
     if (initialSubTab) return initialSubTab;
@@ -313,6 +321,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   // Category CRUD Handlers
   const handleAddCategory = (name: string) => {
+    if (!canMutateInventory) return false;
     const success = StorageService.addCategory(name);
     if (success) {
       setCategoriesList(StorageService.getCategories());
@@ -321,6 +330,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   };
 
   const handleRenameCategory = (oldName: string, newName: string) => {
+    if (!canMutateInventory) return false;
     const success = StorageService.renameCategory(oldName, newName, true);
     if (success) {
       const cleanNew = normalizeCategoryName(newName);
@@ -336,6 +346,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   };
 
   const handleDeleteCategory = (name: string, reassignTo = 'عمومی') => {
+    if (!canMutateInventory) return false;
     const success = StorageService.deleteCategory(name, reassignTo);
     if (success) {
       setCategoriesList(StorageService.getCategories());
@@ -377,6 +388,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   // Open New Product Modal - با تعیین خودکار کد و بارکد توسط سیستم
   const handleOpenNewProduct = () => {
+    if (!canMutateInventory) return;
     const nextCode = generateNextProductCode(products);
     const nextBarcode = generateProductBarcode(nextCode, products);
     setEditingProduct({
@@ -400,6 +412,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   // Open Edit Modal
   const handleOpenEditProduct = (prod: Product) => {
+    if (!canMutateInventory) return;
     const otherProducts = products.filter((p) => p.id !== prod.id);
     const safeCode = prod.code?.trim() || generateNextProductCode(otherProducts);
     const safeBarcode = prod.barcode?.trim() || generateProductBarcode(safeCode, otherProducts);
@@ -519,7 +532,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   // Save Product Form
   const handleSaveProductForm = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingProduct || !editingProduct.name.trim()) return;
+    if (!canMutateInventory || !editingProduct || !editingProduct.name.trim()) return;
 
     const otherProducts = products.filter((p) => p.id !== editingProduct.id);
     const finalCode = editingProduct.code.trim() || generateNextProductCode(otherProducts);
@@ -568,6 +581,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   // Open Adjust Modal
   const handleOpenAdjustStock = (prod: Product, type: 'purchase' | 'adjustment' | 'set_stock' = 'purchase') => {
+    if (!canMutateInventory) return;
     setAdjustingProduct(prod);
     setAdjustType(type);
     setAdjustQuantity(1);
@@ -592,7 +606,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   // Submit Stock Adjustment
   const handleSubmitStockAdjust = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adjustingProduct) return;
+    if (!canMutateInventory || !adjustingProduct) return;
 
     const hasVars = !!adjustingProduct.hasVariants && Array.isArray(adjustingProduct.variants) && adjustingProduct.variants.length > 0;
     const currentTargetStock = hasVars && selectedVariantId
@@ -667,23 +681,26 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       alert('این سند مربوط به ثبت خدمات بوده و فاقد کالای فیزیکی است؛ بنابراین نیازی به تولید حواله خروج انبار ندارد.');
       return;
     }
-    // اطمینان از تخصیص شماره ترتیبی و منظم به حواله خروج انبار
+    // اطمینان از تخصیص شماره ترتیبی و منظم به حواله خروج انبار (در حالت فقط مشاهده بدون نوشتن در دیتابیس)
     let currentLog = exitSlipLogs[inv.id] || inv.exitSlip;
     if (!currentLog?.slipNumber) {
-      const assignedSlipNum = StorageService.getOrAssignExitSlipNumber(inv.id, inv.invoiceNumber);
-      currentLog = {
-        ...(currentLog || { invoiceId: inv.id, printCount: 0, history: [] }),
-        slipNumber: assignedSlipNum,
-      };
-      setExitSlipLogs((prev) => ({
-        ...prev,
-        [inv.id]: currentLog!,
-      }));
+      if (canMutateInventory) {
+        const assignedSlipNum = StorageService.getOrAssignExitSlipNumber(inv.id, inv.invoiceNumber);
+        currentLog = {
+          ...(currentLog || { invoiceId: inv.id, printCount: 0, history: [] }),
+          slipNumber: assignedSlipNum,
+        };
+        setExitSlipLogs((prev) => ({
+          ...prev,
+          [inv.id]: currentLog!,
+        }));
+      }
     }
     setSelectedExitSlipInvoice(inv);
   };
 
   const handleRecordExitSlipPrint = (invoiceId: string, currentSlipLog?: ExitSlipData) => {
+    if (!canMutateInventory) return;
     const targetInv = invoices.find((i) => i.id === invoiceId);
     const currentInMemory = currentSlipLog || exitSlipLogs[invoiceId] || targetInv?.exitSlip;
     const updated = StorageService.recordExitSlipPrint(
@@ -710,6 +727,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       deliveryNotes: string;
     }
   ) => {
+    if (!canMutateInventory) return;
     const updated = StorageService.updateExitSlipDelivery(invoiceId, deliveryData);
     setExitSlipLogs((prev) => ({
       ...prev,
@@ -735,6 +753,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   const handleQuickToggleDelivery = (invoiceId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (!canMutateInventory) return;
     const targetInv = invoices.find((i) => i.id === invoiceId);
     const current = exitSlipLogs[invoiceId] || targetInv?.exitSlip || { invoiceId, printCount: 0, history: [] };
     const nextIsDelivered = !current.isDelivered;
@@ -775,6 +794,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   ).length;
 
   const handleSaveDirectDispatch = (data: Omit<DirectTransfer, 'id' | 'createdAt'>) => {
+    if (!canMutateInventory) return;
     StorageService.createDirectTransferDispatch(data);
     setDirectTransfers(StorageService.getDirectTransfers());
     onImportProducts?.(StorageService.getProducts(), 'replace');
@@ -782,18 +802,21 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   };
 
   const handleUpdateDirectTransfer = (transferId: string, updates: Partial<DirectTransfer>) => {
+    if (!canMutateInventory) return;
     StorageService.updateDirectTransfer(transferId, updates);
     setDirectTransfers(StorageService.getDirectTransfers());
     notifyToast('اطلاعات حواله امانی / تعمیرات با موفقیت ویرایش شد.', 'success');
   };
 
   const handleCompleteDirectTransferWithoutReturn = (transferId: string, reasonNote?: string) => {
+    if (!canMutateInventory) return;
     StorageService.completeDirectTransferWithoutReturn(transferId, reasonNote || '');
     setDirectTransfers(StorageService.getDirectTransfers());
     notifyToast('حواله به عنوان مختومه (بدون بازگشت به انبار) ثبت شد.', 'info');
   };
 
   const handleSaveDirectReturn = (transferId: string, returnData: any) => {
+    if (!canMutateInventory) return;
     StorageService.recordDirectTransferReturn(transferId, returnData);
     setDirectTransfers(StorageService.getDirectTransfers());
     onImportProducts?.(StorageService.getProducts(), 'replace');
@@ -801,6 +824,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   };
 
   const handleDeleteDirectTransfer = (transferId: string, returnStock: boolean) => {
+    if (!canMutateInventory) return;
     StorageService.deleteDirectTransfer(transferId, returnStock);
     setDirectTransfers(StorageService.getDirectTransfers());
     if (returnStock) {
@@ -861,18 +885,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-semibold'
             }`}
           >
-            <div className="relative">
-              <Boxes className="w-4 h-4" />
-              {lowStockCount > 0 && (
-                <span className={`absolute -top-1.5 -right-2 text-[8px] font-bold px-1 py-0.2 rounded-full ${
-                  activeSubTab === 'items' ? 'bg-amber-400 text-amber-950 font-black' : 'bg-amber-500 text-white shadow-2xs'
-                }`}>
-                  {toPersianDigits(lowStockCount)}
-                </span>
-              )}
-            </div>
+            <Boxes className="w-4 h-4" />
             <span className="text-[10px] mt-0.5 whitespace-nowrap font-bold">کالاها</span>
-            <span className={`text-[8px] ${activeSubTab === 'items' ? 'text-blue-100 font-bold' : 'text-slate-400'}`}>
+            <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'items' ? 'text-blue-100 font-bold' : 'text-slate-400'}`}>
               ({toPersianDigits(products.length)})
             </span>
           </button>
@@ -888,16 +903,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-semibold'
             }`}
           >
-            <div className="relative">
-              <ArrowDownRight className="w-4 h-4" />
-              {pendingInboundCount > 0 && (
-                <span className="absolute -top-1.5 -right-2 bg-rose-500 text-white text-[8px] font-bold px-1 py-0.2 rounded-full animate-pulse shadow-xs">
-                  {toPersianDigits(pendingInboundCount)}
-                </span>
-              )}
-            </div>
+            <ArrowDownRight className="w-4 h-4" />
             <span className="text-[10px] mt-0.5 whitespace-nowrap font-bold">حواله ورود</span>
-            <span className={`text-[8px] ${activeSubTab === 'inbound-receipts' ? 'text-emerald-100 font-bold' : 'text-slate-400'}`}>
+            <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'inbound-receipts' ? 'text-emerald-100 font-bold' : 'text-slate-400'}`}>
               ({toPersianDigits(inboundReceipts.length)})
             </span>
           </button>
@@ -913,17 +921,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-semibold'
             }`}
           >
-            <div className="relative">
-              <Truck className="w-4 h-4" />
-              {unprintedSlipsCount > 0 && (
-                <span className="absolute -top-1.5 -right-2 bg-amber-500 text-white text-[8px] font-bold px-1 py-0.2 rounded-full shadow-xs">
-                  {toPersianDigits(unprintedSlipsCount)}
-                </span>
-              )}
-            </div>
+            <Truck className="w-4 h-4" />
             <span className="text-[10px] mt-0.5 whitespace-nowrap font-bold">برگه خروج</span>
-            <span className={`text-[8px] ${activeSubTab === 'exit-slips' ? 'text-indigo-100 font-bold' : 'text-slate-400'}`}>
-              ({toPersianDigits(invoices.length)})
+            <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'exit-slips' ? 'text-indigo-100 font-bold' : 'text-slate-400'}`}>
+              ({toPersianDigits(regularInvoices.length)})
             </span>
           </button>
 
@@ -938,16 +939,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-semibold'
             }`}
           >
-            <div className="relative">
-              <ArrowLeftRight className="w-4 h-4" />
-              {activeDirectCount > 0 && (
-                <span className="absolute -top-1.5 -right-2 bg-amber-400 text-slate-950 text-[8px] font-black px-1 py-0.2 rounded-full shadow-xs animate-pulse">
-                  {toPersianDigits(activeDirectCount)}
-                </span>
-              )}
-            </div>
+            <ArrowLeftRight className="w-4 h-4" />
             <span className="text-[10px] mt-0.5 whitespace-nowrap font-bold">تعمیرات/امانی</span>
-            <span className={`text-[8px] ${activeSubTab === 'direct-transfers' ? 'text-amber-100 font-bold' : 'text-slate-400'}`}>
+            <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'direct-transfers' ? 'text-amber-100 font-bold' : 'text-slate-400'}`}>
               ({toPersianDigits(directTransfers.length)})
             </span>
           </button>
@@ -965,12 +959,22 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           >
             <History className="w-4 h-4" />
             <span className="text-[10px] mt-0.5 whitespace-nowrap font-bold">کاردکس</span>
-            <span className={`text-[8px] ${activeSubTab === 'movements' ? 'text-slate-300 font-bold' : 'text-slate-400'}`}>
-              گردش
+            <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'movements' ? 'text-slate-300 font-bold' : 'text-slate-400'}`}>
+              ({toPersianDigits(movements.length)})
             </span>
           </button>
         </div>
       </div>
+
+      {/* Read-only notice banner for warehouse / accountant users */}
+      {isReadOnly && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3.5 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-2xs">
+          <Eye className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>
+            حالت مشاهده (فقط خواندنی): حساب کاربری شما با سطح دسترسی «{currentUser?.role === 'warehouse' ? 'انباردار' : 'حسابدار'}» فقط مجاز به مشاهده موجودی، حواله‌ها و دریافت خروجی اکسل/PDF است و امکان ثبت، تغییر یا حذف ندارد.
+          </span>
+        </div>
+      )}
 
       {/* Top Header Card (Mobile & Desktop) */}
       <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/80 shadow-xs">
@@ -992,15 +996,17 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             {/* Quick Action: New Product */}
-            <button
-              type="button"
-              id="header-quick-add-product-btn"
-              onClick={handleOpenNewProduct}
-              className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>کالای جدید</span>
-            </button>
+            {canMutateInventory && (
+              <button
+                type="button"
+                id="header-quick-add-product-btn"
+                onClick={handleOpenNewProduct}
+                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>کالای جدید</span>
+              </button>
+            )}
 
             {/* Single Compact Actions Dropdown */}
             <div className="relative" ref={actionsDropdownRef}>
@@ -1079,18 +1085,20 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   </button>
 
                   {/* 4. ورود از اکسل */}
-                  <button
-                    type="button"
-                    id="import-inventory-excel-btn"
-                    onClick={() => {
-                      setIsActionsDropdownOpen(false);
-                      setIsImportModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-xl text-emerald-800 bg-emerald-50 hover:bg-emerald-100 transition-colors cursor-pointer text-right"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>ورود کالاها از اکسل</span>
-                  </button>
+                  {canMutateInventory && (
+                    <button
+                      type="button"
+                      id="import-inventory-excel-btn"
+                      onClick={() => {
+                        setIsActionsDropdownOpen(false);
+                        setIsImportModalOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-xl text-emerald-800 bg-emerald-50 hover:bg-emerald-100 transition-colors cursor-pointer text-right"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>ورود کالاها از اکسل</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1105,7 +1113,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               type="button"
               id="subtab-items"
               onClick={() => handleSelectSubTab('items')}
-              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-1.5 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
+              title={`کل کالاها: ${toPersianDigits(products.length)} • رو به اتمام: ${toPersianDigits(lowStockCount)} • ناموجود: ${toPersianDigits(outOfStockCount)}`}
+              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
                 activeSubTab === 'items'
                   ? 'bg-white text-slate-900 shadow-xs border border-slate-200/90 font-black ring-1 ring-blue-500/20'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold border border-transparent'
@@ -1113,16 +1122,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             >
               <Boxes className={`w-4 h-4 shrink-0 transition-colors ${activeSubTab === 'items' ? 'text-blue-600' : 'text-slate-400'}`} />
               <span className="truncate">کالاها و موجودی</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md font-bold transition-colors ${
-                activeSubTab === 'items' ? 'bg-blue-50 text-blue-700 border border-blue-200/60' : 'bg-slate-200/70 text-slate-600'
+              <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
+                activeSubTab === 'items' ? 'bg-blue-50 text-blue-700 border border-blue-200/70' : 'bg-slate-200/80 text-slate-700'
               }`}>
                 {toPersianDigits(products.length)}
               </span>
-              {lowStockCount > 0 && (
-                <span className="bg-amber-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full shrink-0 shadow-2xs">
-                  {toPersianDigits(lowStockCount)}
-                </span>
-              )}
             </button>
 
             {/* Tab 2: حواله‌های ورود */}
@@ -1130,7 +1134,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               type="button"
               id="subtab-inbound-receipts"
               onClick={() => handleSelectSubTab('inbound-receipts')}
-              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-1.5 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
+              title={`کل حواله‌های ورود: ${toPersianDigits(inboundReceipts.length)}${pendingInboundCount > 0 ? ` • منتظر شمارش: ${toPersianDigits(pendingInboundCount)}` : ''}`}
+              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
                 activeSubTab === 'inbound-receipts'
                   ? 'bg-white text-slate-900 shadow-xs border border-slate-200/90 font-black ring-1 ring-emerald-500/20'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold border border-transparent'
@@ -1138,16 +1143,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             >
               <ArrowDownRight className={`w-4 h-4 shrink-0 transition-colors ${activeSubTab === 'inbound-receipts' ? 'text-emerald-600' : 'text-slate-400'}`} />
               <span className="truncate">حواله‌های ورود</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md font-bold transition-colors ${
-                activeSubTab === 'inbound-receipts' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60' : 'bg-slate-200/70 text-slate-600'
+              <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
+                activeSubTab === 'inbound-receipts' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70' : 'bg-slate-200/80 text-slate-700'
               }`}>
                 {toPersianDigits(inboundReceipts.length)}
               </span>
-              {pendingInboundCount > 0 && (
-                <span className="bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full animate-pulse shrink-0">
-                  {toPersianDigits(pendingInboundCount)}
-                </span>
-              )}
             </button>
 
             {/* Tab 3: برگه‌های خروج */}
@@ -1155,7 +1155,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               type="button"
               id="subtab-exit-slips"
               onClick={() => handleSelectSubTab('exit-slips')}
-              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-1.5 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
+              title={`کل برگه‌های خروج: ${toPersianDigits(regularInvoices.length)} • منتظر تحویل: ${toPersianDigits(pendingDeliverySlipsCount)} • چاپ‌نشده: ${toPersianDigits(unprintedSlipsCount)}`}
+              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
                 activeSubTab === 'exit-slips'
                   ? 'bg-white text-slate-900 shadow-xs border border-slate-200/90 font-black ring-1 ring-indigo-500/20'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold border border-transparent'
@@ -1163,16 +1164,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             >
               <Truck className={`w-4 h-4 shrink-0 transition-colors ${activeSubTab === 'exit-slips' ? 'text-indigo-600' : 'text-slate-400'}`} />
               <span className="truncate">برگه‌های خروج</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md font-bold transition-colors ${
-                activeSubTab === 'exit-slips' ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/60' : 'bg-slate-200/70 text-slate-600'
+              <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
+                activeSubTab === 'exit-slips' ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/70' : 'bg-slate-200/80 text-slate-700'
               }`}>
-                {toPersianDigits(invoices.length)}
+                {toPersianDigits(regularInvoices.length)}
               </span>
-              {unprintedSlipsCount > 0 && (
-                <span className="bg-amber-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full shrink-0">
-                  {toPersianDigits(unprintedSlipsCount)}
-                </span>
-              )}
             </button>
 
             {/* Tab 4: امانی و تعمیرات */}
@@ -1180,8 +1176,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               type="button"
               id="subtab-direct-transfers"
               onClick={() => handleSelectSubTab('direct-transfers')}
-              title="خروج و ورود بدون فاکتور (امانی / تعمیرات)"
-              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-1.5 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
+              title={`کل برگه‌های امانی/تعمیرات: ${toPersianDigits(directTransfers.length)}${activeDirectCount > 0 ? ` • بیرون از انبار: ${toPersianDigits(activeDirectCount)}` : ''}`}
+              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
                 activeSubTab === 'direct-transfers'
                   ? 'bg-white text-slate-900 shadow-xs border border-slate-200/90 font-black ring-1 ring-amber-500/20'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold border border-transparent'
@@ -1189,16 +1185,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             >
               <ArrowLeftRight className={`w-4 h-4 shrink-0 transition-colors ${activeSubTab === 'direct-transfers' ? 'text-amber-600' : 'text-slate-400'}`} />
               <span className="truncate">امانی و تعمیرات</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md font-bold transition-colors ${
-                activeSubTab === 'direct-transfers' ? 'bg-amber-50 text-amber-700 border border-amber-200/60' : 'bg-slate-200/70 text-slate-600'
+              <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
+                activeSubTab === 'direct-transfers' ? 'bg-amber-50 text-amber-700 border border-amber-200/70' : 'bg-slate-200/80 text-slate-700'
               }`}>
                 {toPersianDigits(directTransfers.length)}
               </span>
-              {activeDirectCount > 0 && (
-                <span className="bg-amber-400 text-slate-950 text-[9px] font-black px-1.5 py-0.2 rounded-full shrink-0 animate-pulse">
-                  {toPersianDigits(activeDirectCount)}
-                </span>
-              )}
             </button>
 
             {/* Tab 5: گردش و کاردکس */}
@@ -1206,7 +1197,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               type="button"
               id="subtab-movements"
               onClick={() => handleSelectSubTab('movements')}
-              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-1.5 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
+              title={`کل تراکنش‌های گردش انبار: ${toPersianDigits(movements.length)}`}
+              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
                 activeSubTab === 'movements'
                   ? 'bg-white text-slate-900 shadow-xs border border-slate-200/90 font-black ring-1 ring-slate-800/20'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold border border-transparent'
@@ -1214,8 +1206,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             >
               <History className={`w-4 h-4 shrink-0 transition-colors ${activeSubTab === 'movements' ? 'text-slate-800' : 'text-slate-400'}`} />
               <span className="truncate">گردش و کاردکس</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md font-bold transition-colors ${
-                activeSubTab === 'movements' ? 'bg-slate-100 text-slate-800 border border-slate-200' : 'bg-slate-200/70 text-slate-600'
+              <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
+                activeSubTab === 'movements' ? 'bg-slate-100 text-slate-800 border border-slate-200' : 'bg-slate-200/80 text-slate-700'
               }`}>
                 {toPersianDigits(movements.length)}
               </span>
@@ -1302,7 +1294,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                     stockStatusFilter === 'low_stock' ? 'bg-amber-500 text-white shadow-2xs font-bold' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  رو به اتمام
+                  رو به اتمام ({toPersianDigits(lowStockCount)})
                 </button>
                 <button
                   id="filter-stock-out"
@@ -1311,7 +1303,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                     stockStatusFilter === 'out_of_stock' ? 'bg-rose-600 text-white shadow-2xs font-bold' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  ناموجود
+                  ناموجود ({toPersianDigits(outOfStockCount)})
                 </button>
               </div>
 
@@ -1613,15 +1605,17 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               );
             })}
 
-            <button
-              type="button"
-              onClick={() => setIsCategoryModalOpen(true)}
-              className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-indigo-700 hover:bg-indigo-100 bg-indigo-50 border border-indigo-200/90 transition-all shrink-0 cursor-pointer flex items-center gap-1 shadow-2xs"
-              title="مدیریت و تعریف دسته‌بندی جدید"
-            >
-              <Plus className="w-3.5 h-3.5 text-indigo-600" />
-              <span>تعریف دسته جدید</span>
-            </button>
+            {canMutateInventory && (
+              <button
+                type="button"
+                onClick={() => setIsCategoryModalOpen(true)}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-indigo-700 hover:bg-indigo-100 bg-indigo-50 border border-indigo-200/90 transition-all shrink-0 cursor-pointer flex items-center gap-1 shadow-2xs"
+                title="مدیریت و تعریف دسته‌بندی جدید"
+              >
+                <Plus className="w-3.5 h-3.5 text-indigo-600" />
+                <span>تعریف دسته جدید</span>
+              </button>
+            )}
           </div>
 
           {/* Active Category Information Banner */}
@@ -1651,14 +1645,16 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsCategoryModalOpen(true)}
-                  className="px-2.5 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl font-bold text-xs transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
-                >
-                  <Edit3 className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>مدیریت این دسته</span>
-                </button>
+                {canMutateInventory && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCategoryModalOpen(true)}
+                    className="px-2.5 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl font-bold text-xs transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>مدیریت این دسته</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedCategory('all')}
@@ -2018,6 +2014,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           currentUser={currentUser}
           initialSelectedReceiptId={selectedInboundReceiptId}
           onConfirmReceipt={(receiptId, verifiedItems, warehouseNotes, verifiedBy) => {
+            if (!canMutateInventory) return;
             if (onConfirmInboundReceipt) {
               onConfirmInboundReceipt(receiptId, verifiedItems, warehouseNotes, verifiedBy);
             }
@@ -2061,7 +2058,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                     exitSlipFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  همه ({toPersianDigits(invoices.length)})
+                  همه ({toPersianDigits(regularInvoices.length)})
                 </button>
                 <button
                   id="filter-pending-delivery-slips"
@@ -2361,6 +2358,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           products={products}
           settings={settings}
           currentUserName={currentUser?.fullName || currentUser?.name || 'انباردار'}
+          isReadOnly={!canMutateInventory}
           onSaveDispatch={handleSaveDirectDispatch}
           onUpdateTransfer={handleUpdateDirectTransfer}
           onCompleteWithoutReturn={handleCompleteDirectTransferWithoutReturn}
@@ -2370,7 +2368,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       )}
 
       {/* MODAL: ADD / EDIT PRODUCT */}
-      {isProductModalOpen && editingProduct && (
+      {canMutateInventory && isProductModalOpen && editingProduct && (
         <ProductModal
           product={editingProduct}
           categories={categories}
@@ -2387,7 +2385,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       )}
 
       {/* SUB-MODAL: MANAGE PRODUCT VARIANTS (پنجره اختصاصی مدیریت تنوع‌های کالا) */}
-      {isVariantModalOpen && editingProduct && (
+      {canMutateInventory && isVariantModalOpen && editingProduct && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-xs">
           <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             {/* Modal Header */}
@@ -2678,7 +2676,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       )}
 
       {/* MODAL: STOCK ADJUSTMENT / INTAKE */}
-      {adjustingProduct && (() => {
+      {canMutateInventory && adjustingProduct && (() => {
         const hasVars = !!adjustingProduct.hasVariants && Array.isArray(adjustingProduct.variants) && adjustingProduct.variants.length > 0;
         const currentTargetStock = hasVars && selectedVariantId
           ? (adjustingProduct.variants?.find((v) => v.id === selectedVariantId)?.stock || 0)
@@ -2923,7 +2921,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       })()}
 
       {/* Delete Product Confirmation Modal */}
-      {productToDelete && (
+      {canMutateInventory && productToDelete && (
         <div 
           id="delete-product-confirm-modal"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
@@ -2999,9 +2997,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               });
               setIsCustomerExportModalOpen(true);
             }}
-            onToggleDelivery={(invId) => {
+            onToggleDelivery={canMutateInventory ? (invId) => {
               handleQuickToggleDelivery(invId);
-            }}
+            } : undefined}
           />
         </ErrorBoundary>
       )}
@@ -3015,15 +3013,15 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             currentUser={currentUser}
             slipLog={getResolvedSlipLog(selectedExitSlipInvoice)}
             onRecordPrint={(currentSlip) => handleRecordExitSlipPrint(selectedExitSlipInvoice.id, currentSlip)}
-            onUpdateDelivery={(deliveryData) => handleSaveExitSlipDelivery(selectedExitSlipInvoice.id, deliveryData)}
-            onUpdateSettings={onUpdateSettings}
+            onUpdateDelivery={canMutateInventory ? (deliveryData) => handleSaveExitSlipDelivery(selectedExitSlipInvoice.id, deliveryData) : undefined}
+            onUpdateSettings={canMutateInventory ? onUpdateSettings : undefined}
             onClose={() => setSelectedExitSlipInvoice(null)}
           />
         </ErrorBoundary>
       )}
 
       {/* EXIT SLIP DELIVERY & VEHICLE MODAL */}
-      {deliveryModalInvoice && (
+      {canMutateInventory && deliveryModalInvoice && (
         <ErrorBoundary fallbackTitle="خطا در باز کردن پنجره ثبت راننده و خودرو" onReset={() => setDeliveryModalInvoice(null)}>
           <ExitSlipDeliveryModal
             isOpen={Boolean(deliveryModalInvoice)}
@@ -3140,13 +3138,14 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       })()}
 
       {/* EXCEL IMPORT MODAL */}
-      {isImportModalOpen && (
+      {canMutateInventory && isImportModalOpen && (
         <ExcelImportModal
           isOpen={isImportModalOpen}
           onClose={() => setIsImportModalOpen(false)}
           mode="products"
           existingProducts={products}
           onImportProducts={(imported, importMode) => {
+            if (!canMutateInventory) return;
             if (onImportProducts) {
               onImportProducts(imported, importMode);
             } else {
@@ -3193,6 +3192,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           onRenameCategory={handleRenameCategory}
           onDeleteCategory={handleDeleteCategory}
           onReorderCategories={(newOrder) => {
+            if (!canMutateInventory) return;
             StorageService.reorderCategories(newOrder);
             setCategoriesList(newOrder);
           }}
