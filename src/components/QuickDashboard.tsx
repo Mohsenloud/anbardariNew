@@ -390,19 +390,21 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
         onClick: () => setIsAuditModalOpen(true),
       });
 
-      list.push({
-        id: 'direct-transfers',
-        label: 'خروج/ورود بدون فاکتور (تعمیرات)',
-        icon: ArrowLeftRight,
-        borderClass: 'border-amber-200',
-        bgClass: 'bg-amber-50',
-        textClass: 'text-amber-600',
-        hoverBgClass: 'group-hover:bg-amber-600',
-        hoverTextClass: 'group-hover:text-white',
-        hoverBorderClass: 'group-hover:border-amber-600',
-        hoverLabelClass: 'group-hover:text-amber-700',
-        onClick: () => onNavigate('direct-transfers'),
-      });
+      if (settings?.enableDirectTransfers !== false) {
+        list.push({
+          id: 'direct-transfers',
+          label: 'خروج/ورود بدون فاکتور (تعمیرات)',
+          icon: ArrowLeftRight,
+          borderClass: 'border-amber-200',
+          bgClass: 'bg-amber-50',
+          textClass: 'text-amber-600',
+          hoverBgClass: 'group-hover:bg-amber-600',
+          hoverTextClass: 'group-hover:text-white',
+          hoverBorderClass: 'group-hover:border-amber-600',
+          hoverLabelClass: 'group-hover:text-amber-700',
+          onClick: () => onNavigate('direct-transfers'),
+        });
+      }
     }
 
     // If not inventory, but has customer permission
@@ -553,19 +555,21 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
         },
       });
 
-      items.push({
-        id: 'feat-direct-transfers',
-        title: 'خروج/ورود بدون فاکتور (تعمیرات و امانی)',
-        subtitle: 'حواله انتقال کالا بین انبارها یا ارسال برای تعمیرات',
-        icon: ArrowLeftRight,
-        colorClass: 'text-cyan-600',
-        bgClass: 'bg-cyan-50/80 border-cyan-200 hover:bg-cyan-100/90',
-        badgeText: 'حواله داخلی',
-        onClick: () => {
-          setIsMoreFeaturesModalOpen(false);
-          onNavigate('direct-transfers');
-        },
-      });
+      if (settings?.enableDirectTransfers !== false) {
+        items.push({
+          id: 'feat-direct-transfers',
+          title: 'خروج/ورود بدون فاکتور (تعمیرات و امانی)',
+          subtitle: 'حواله انتقال کالا بین انبارها یا ارسال برای تعمیرات',
+          icon: ArrowLeftRight,
+          colorClass: 'text-cyan-600',
+          bgClass: 'bg-cyan-50/80 border-cyan-200 hover:bg-cyan-100/90',
+          badgeText: 'حواله داخلی',
+          onClick: () => {
+            setIsMoreFeaturesModalOpen(false);
+            onNavigate('direct-transfers');
+          },
+        });
+      }
 
       items.push({
         id: 'feat-audit',
@@ -915,17 +919,19 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
                   )}
 
                   {canInventory && (
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        id="hub-btn-direct-transfers"
-                        onClick={() => onNavigate('direct-transfers')}
-                        className="py-1.5 px-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer truncate"
-                        title="خروج و ورود بدون فاکتور (امانی/تعمیرات)"
-                      >
-                        <ArrowLeftRight className="w-3 h-3 text-cyan-600 shrink-0" />
-                        <span className="truncate">امانی/تعمیرات</span>
-                      </button>
+                    <div className={`grid gap-1.5 ${settings?.enableDirectTransfers !== false ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                      {settings?.enableDirectTransfers !== false && (
+                        <button
+                          type="button"
+                          id="hub-btn-direct-transfers"
+                          onClick={() => onNavigate('direct-transfers')}
+                          className="py-1.5 px-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer truncate"
+                          title="خروج و ورود بدون فاکتور (امانی/تعمیرات)"
+                        >
+                          <ArrowLeftRight className="w-3 h-3 text-cyan-600 shrink-0" />
+                          <span className="truncate">امانی/تعمیرات</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"

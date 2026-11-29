@@ -22,6 +22,7 @@ export function isTabPermitted(
       return Boolean(user.permissions.canViewInvoices);
 
     case 'purchases':
+      if (settings?.enablePurchases === false) return false;
       if (user.role === 'admin') return true;
       if (user.permissions.canViewPurchaseInvoices !== undefined || user.permissions.canCreatePurchaseInvoice !== undefined) {
         return Boolean(
@@ -49,7 +50,7 @@ export function isTabPermitted(
       );
 
     case 'payments':
-      if (settings?.enableCustomers === false) return false;
+      if (settings?.enablePayments === false) return false;
       if (user.role === 'admin') return true;
       if (user.permissions.canViewPayments !== undefined) {
         return Boolean(user.permissions.canViewPayments);

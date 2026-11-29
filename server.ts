@@ -308,7 +308,7 @@ const DEFAULT_INITIAL_DATA = {
     'کابل و رابط',
   ],
   settings: {
-    appName: 'سیستم فاکتور و انبارداری',
+    appName: 'مافی',
     showStoreEditionBadge: true,
     storeName: 'بازرگانی و سیستم‌های دیجیتال سپهر',
     tagline: 'توزیع‌کننده مستقیم کالای دیجیتال، تجهیزات اداری و شبکه',
@@ -317,6 +317,7 @@ const DEFAULT_INITIAL_DATA = {
     mobile: '۰۹۱۲۳۴۵۶۷۸۹',
     economicCode: '۴۱۱۴۸۷۹۵۴۳۲۱',
     nationalCode: '۱۰۱۰۹۸۷۶۵۴۳',
+    registrationNumber: '۵۴۳۲۱۰',
     address: 'تهران، خیابان ولیعصر، تقاطع طالقانی، مجتمع نور، واحد ۲۰۴',
     postalCode: '۱۴۱۵۸۳۳۶۵۴',
     invoiceFooterText: 'از خرید و اعتماد شما صمیمانه سپاسگزاریم. کالاهای دارای گارانتی تا ۲۴ ساعت پس از تحویل دارای مهلت تست سلامت می‌باشند.',
@@ -326,6 +327,10 @@ const DEFAULT_INITIAL_DATA = {
     enableInventory: true,
     enableCustomers: true,
     enableReports: true,
+    enablePurchases: true,
+    enablePayments: true,
+    enableProforma: true,
+    enableDirectTransfers: true,
     showLowStockAlerts: true,
     showHeaderClock: true,
 
@@ -8123,6 +8128,7 @@ const handlePublicInvoiceRequest: express.RequestHandler = async (req, res) => {
       taxEnabled: !!storeSettings.taxEnabled || !!storeSettings.enableTax,
       taxPercent: Number(storeSettings.taxPercent) || 0,
       officialTaxPercent: Number(storeSettings.officialTaxPercent ?? storeSettings.taxPercent ?? 10),
+      autoApplyOfficialTax: storeSettings.autoApplyOfficialTax !== false,
       printLayout: storeSettings.printLayout || undefined,
     };
 

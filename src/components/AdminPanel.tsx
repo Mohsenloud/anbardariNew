@@ -3,9 +3,10 @@ import { StoreSettings, Product, Customer, Invoice, StockMovement, AppUser, PdfQ
 import { StorageService } from '../utils/storage';
 import { apiFetch } from '../utils/authClient';
 import { confirmAction } from '../utils/confirmDialog';
-import { formatPrice, toPersianDigits } from '../utils/jalali';
+import { formatPrice, toPersianDigits, toEnglishDigits } from '../utils/jalali';
 import { exportInvoicesToCsv } from '../utils/csvExport';
 import { PDF_QUALITY_PRESETS } from '../utils/pdfHelper';
+import { hasPhysicalGoods } from '../utils/serviceHelper';
 import { UsersManager } from './UsersManager';
 import { ActivityLogsViewer } from './ActivityLogsViewer';
 import { BackupManager } from './BackupManager';
@@ -85,6 +86,14 @@ import {
   Lock,
   Power,
   QrCode,
+  ShoppingCart,
+  Wallet,
+  FileCheck,
+  ArrowRightLeft,
+  LayoutDashboard,
+  Image as ImageIcon,
+  Phone,
+  MapPin,
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -170,6 +179,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }, [activeSection]);
 
   useEffect(() => {
+    const handleNavigateSection = (e: Event) => {
+      const customEvent = e as CustomEvent<string>;
+      const target = customEvent.detail;
+      if (!target) return;
+      if (canAccessFullAdmin) {
+        setActiveSection(target as any);
+      } else if (canManageUsers && target === 'users') {
+        setActiveSection('users');
+      }
+    };
+    window.addEventListener('sepehr-admin-navigate-section', handleNavigateSection);
+    return () => window.removeEventListener('sepehr-admin-navigate-section', handleNavigateSection);
+  }, [canAccessFullAdmin, canManageUsers]);
+
+  useEffect(() => {
     if (settings) {
       setFormData({ ...settings });
     }
@@ -178,6 +202,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [adminInvoiceStatus, setAdminInvoiceStatus] = useState<'all' | 'paid' | 'partial' | 'unpaid'>('all');
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [importStatus, setImportStatus] = useState<string>('');
+  const [storeLogoError, setStoreLogoError] = useState<string>('');
+
+  const hasUnsavedChanges = useMemo(() => {
+    try {
+      const baseline = settings || StorageService.getSettings();
+      return JSON.stringify(formData) !== JSON.stringify(baseline);
+    } catch {
+      return false;
+    }
+  }, [formData, settings]);
+
+  const handleDiscardChanges = () => {
+    setFormData({ ...(settings || StorageService.getSettings()) });
+  };
 
   // Weblink / Customer Portal centralized manager states
   const [weblinkSearch, setWeblinkSearch] = useState('');
@@ -805,8 +843,62 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
 
   const storageStats = StorageService.getStorageStats();
-  const totalRevenue = invoices.reduce((sum, inv) => sum + inv.finalTotal, 0);
-  const lowStockProducts = products.filter(p => p.stock <= p.minStockAlert);
+  const storageSizeKBNum = parseFloat(storageStats.sizeKB) || 0;
+  const storagePercent = Math.min(100, Math.max(4, Math.round((storageSizeKBNum / 5120) * 100)));
+  const storageBarWidthClass =
+    storagePercent >= 85
+      ? 'w-full bg-rose-500'
+      : storagePercent >= 65
+      ? 'w-3/4 bg-amber-500'
+      : storagePercent >= 45
+      ? 'w-1/2 bg-emerald-500'
+      : storagePercent >= 25
+      ? 'w-1/3 bg-emerald-500'
+      : storagePercent >= 12
+      ? 'w-1/6 bg-emerald-500'
+      : 'w-1/12 bg-emerald-500';
+
+  const salesInvoices = useMemo(() => invoices.filter((inv) => !inv.isProforma), [invoices]);
+  const proformaInvoices = useMemo(() => invoices.filter((inv) => inv.isProforma), [invoices]);
+  const totalRevenue = useMemo(
+    () => salesInvoices.reduce((sum, inv) => sum + inv.finalTotal, 0),
+    [salesInvoices]
+  );
+  const totalReceivables = useMemo(
+    () =>
+      salesInvoices.reduce((sum, inv) => {
+        if (inv.paymentStatus === 'paid') return sum;
+        const paid = inv.paymentStatus === 'partial' ? inv.paidAmount || 0 : 0;
+        return sum + Math.max(0, inv.finalTotal - paid);
+      }, 0),
+    [salesInvoices]
+  );
+  const lowStockProducts = useMemo(
+    () => products.filter((p) => p.stock <= p.minStockAlert),
+    [products]
+  );
+  const overviewStats = useMemo(() => {
+    const exitLogs = StorageService.getExitSlipLogs();
+    const inbounds = StorageService.getInboundReceipts();
+    const purchases = StorageService.getPurchaseInvoices();
+    const activityLogs = StorageService.getActivityLogs();
+    const pendingInboundCount = inbounds.filter((r) => r.status === 'pending_verification').length;
+    const pendingExitSlipCount = salesInvoices.filter((inv) => {
+      if (!hasPhysicalGoods(inv, products)) return false;
+      const slip = exitLogs[inv.id] || inv.exitSlip;
+      return !Boolean(slip?.isDelivered);
+    }).length;
+    const activeUsersCount = users.filter((u) => u.isActive !== false).length;
+    const latestLog = activityLogs[0] || null;
+    return {
+      pendingInboundCount,
+      pendingExitSlipCount,
+      purchaseCount: purchases.length,
+      activityLogsCount: activityLogs.length,
+      latestLog,
+      activeUsersCount,
+    };
+  }, [salesInvoices, products, users]);
 
   const filteredAdminInvoices = invoices.filter((inv) => {
     const matchesSearch =
@@ -817,20 +909,108 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     return matchesSearch && matchesStatus;
   });
 
+  const DEFAULT_TRUE_BOOLEAN_KEYS: Array<keyof StoreSettings> = [
+    'showStoreEditionBadge',
+    'enableInventory',
+    'enableCustomers',
+    'enableReports',
+    'enablePurchases',
+    'enablePayments',
+    'enableProforma',
+    'enableDirectTransfers',
+    'webInvoiceEnabled',
+    'showLowStockAlerts',
+    'showHeaderClock',
+    'autoDeductStock',
+    'enableItemDiscount',
+    'enableInvoiceDiscount',
+    'enableDueDate',
+    'enableInvoiceNotes',
+    'autoApplyOfficialTax',
+    'enableSimpleTemplate',
+    'enableCashPayment',
+    'enablePosPayment',
+    'enableChequePayment',
+    'enableTransferPayment',
+    'enableCreditPayment',
+  ];
+
   const handleToggle = (key: keyof StoreSettings) => {
-    setFormData((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
+    setFormData((prev) => {
+      const currentVal = DEFAULT_TRUE_BOOLEAN_KEYS.includes(key)
+        ? prev[key] !== false
+        : Boolean(prev[key]);
+      return {
+        ...prev,
+        [key]: !currentVal,
+      };
+    });
+  };
+
+  const clampTaxPercent = (rawValue: number) => {
+    if (!Number.isFinite(rawValue)) return 0;
+    return Math.min(100, Math.max(0, Math.round(rawValue * 100) / 100));
   };
 
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
   ) => {
     const { name, value, type } = e.target;
+    let nextValue: string | number = type === 'number' ? parseFloat(value) || 0 : value;
+    if (name === 'taxPercent' || name === 'officialTaxPercent') {
+      nextValue = clampTaxPercent(Number(nextValue));
+    }
     setFormData((prev) => ({
       ...prev,
-      [name]: type === 'number' ? parseFloat(value) || 0 : value,
+      [name]: nextValue,
+      ...(name === 'invoiceFooterText' && prev.printLayout
+        ? {
+            printLayout: {
+              ...prev.printLayout,
+              customFooterNotes: String(nextValue),
+            },
+          }
+        : {}),
+    }));
+  };
+
+  const handleStoreLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setStoreLogoError('فرمت فایل انتخابی معتبر نیست. لطفاً یک تصویر (PNG، JPG یا SVG) انتخاب کنید.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setStoreLogoError('حجم تصویر لوگو نباید بیشتر از ۲ مگابایت باشد.');
+      return;
+    }
+    setStoreLogoError('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const dataUrl = reader.result;
+        setFormData((prev) => ({
+          ...prev,
+          logo: dataUrl,
+          printLayout: prev.printLayout
+            ? { ...prev.printLayout, customLogoUrl: dataUrl }
+            : prev.printLayout,
+        }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveStoreLogo = () => {
+    setStoreLogoError('');
+    setFormData((prev) => ({
+      ...prev,
+      logo: '',
+      printLayout: prev.printLayout
+        ? { ...prev.printLayout, customLogoUrl: '' }
+        : prev.printLayout,
     }));
   };
 
@@ -998,7 +1178,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               type="button"
               id="admin-save-btn"
               onClick={() => handleSave()}
-              className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-sm shadow-emerald-300 cursor-pointer w-full sm:w-auto"
+              className={`flex items-center justify-center gap-2 active:scale-95 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer w-full sm:w-auto ${
+                hasUnsavedChanges
+                  ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-300 ring-2 ring-amber-400/50'
+                  : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-300'
+              }`}
             >
               {saveSuccess ? (
                 <>
@@ -1008,7 +1192,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               ) : (
                 <>
                   <Save className="w-4 h-4" />
-                  <span>ذخیره کلیه تنظیمات</span>
+                  <span>{hasUnsavedChanges ? 'ذخیره تغییرات جدید*' : 'ذخیره کلیه تنظیمات'}</span>
                 </>
               )}
             </button>
@@ -1076,10 +1260,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <span className="font-mono text-emerald-700">{storageStats.sizeKB} KB</span>
             </div>
             <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
-              <div className="bg-emerald-500 h-full w-[12%] rounded-full"></div>
+              <div className={`h-full rounded-full transition-all ${storageBarWidthClass}`}></div>
             </div>
             <p className="text-[10px] text-slate-400 leading-relaxed">
-              اطلاعات برنامه به‌صورت پایدار در مرورگر شما ذخیره شده و بدون اینترنت نیز کاملاً در دسترس است.
+              حدود {toPersianDigits(storagePercent)}٪ از فضای ذخیره‌سازی سریع مرورگر استفاده شده است.
             </p>
           </div>
         </div>
@@ -1087,223 +1271,568 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         {/* Content Section Panel */}
         <div className="lg:col-span-9 space-y-6">
           {/* 1. OVERVIEW & COMPONENTS STATUS */}
-          {canAccessFullAdmin && activeSection === 'overview' && (
-            <div className="space-y-6">
-              {/* Component Health Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5">
-                {/* Invoices Component */}
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
-                        <ReceiptText className="w-5 h-5" />
+          {canAccessFullAdmin && activeSection === 'overview' && (() => {
+            const isInventoryOn = formData.enableInventory !== false;
+            const isCustomersOn = formData.enableCustomers !== false;
+            const isPurchasesOn = formData.enablePurchases !== false;
+            const isPaymentsOn = formData.enablePayments !== false;
+            const isReportsOn = formData.enableReports !== false;
+            const isProformaOn = formData.enableProforma !== false;
+            const isDirectTransfersOn = formData.enableDirectTransfers !== false;
+            const isWebInvoiceOn = formData.webInvoiceEnabled !== false;
+
+            const systemModulesSummary = [
+              { id: 'inventory', label: 'انبارداری و کاردکس', enabled: isInventoryOn },
+              { id: 'purchases', label: 'فاکتور خرید و تامین', enabled: isPurchasesOn },
+              { id: 'customers', label: 'دفتر مشتریان', enabled: isCustomersOn },
+              { id: 'payments', label: 'دریافت و پرداخت‌ها', enabled: isPaymentsOn },
+              { id: 'reports', label: 'گزارش‌های مالی', enabled: isReportsOn },
+              { id: 'proforma', label: 'پیش‌فاکتور', enabled: isProformaOn },
+              { id: 'transfers', label: 'حواله امانی و تعمیرات', enabled: isDirectTransfersOn },
+              { id: 'weblink', label: 'نسخه آنلاین مشتری', enabled: isWebInvoiceOn },
+            ];
+            const activeModulesCount = systemModulesSummary.filter((m) => m.enabled).length;
+
+            const activePaymentMethodsCount = [
+              formData.enableCashPayment !== false,
+              formData.enablePosPayment !== false,
+              formData.enableChequePayment !== false,
+              formData.enableTransferPayment !== false,
+              formData.enableCreditPayment !== false,
+            ].filter(Boolean).length;
+
+            const warehousesCount = Array.isArray(formData.warehouses) ? formData.warehouses.length : 0;
+            const defaultWarehouse = (formData.warehouses || []).find((w) => w.id === formData.defaultWarehouseId) || (formData.warehouses || [])[0];
+            const activeShareLinksCount = allShareLinks.filter((l) => l.enabled && !l.isExpired && !l.isLimitReached).length;
+            const totalPendingVouchers = overviewStats.pendingInboundCount + overviewStats.pendingExitSlipCount;
+
+            const isOfficialStoreReady = Boolean(
+              (formData.sellerName || formData.storeName)?.trim() &&
+              formData.economicCode?.trim() &&
+              (formData.registrationNumber || formData.nationalCode)?.trim() &&
+              formData.address?.trim()
+            );
+
+            const officialTaxDisplay = Number(formData.officialTaxPercent ?? formData.taxPercent ?? 10);
+            const defaultTemplateLabel =
+              formData.defaultTemplate === 'official'
+                ? 'رسمی دارایی'
+                : formData.defaultTemplate === 'simple'
+                ? 'ساده و خوانا'
+                : formData.defaultTemplate === 'thermal'
+                ? 'فیش حرارتی'
+                : 'استاندارد A4/A5';
+
+            const roleLabel =
+              currentUser?.roleTitle ||
+              (currentUser?.role === 'admin'
+                ? 'مدیر کل سیستم'
+                : currentUser?.role === 'supervisor'
+                ? 'سرپرست فروش'
+                : currentUser?.role === 'cashier'
+                ? 'صندوق‌دار'
+                : currentUser?.role === 'warehouse'
+                ? 'انباردار'
+                : currentUser?.role === 'accountant'
+                ? 'حسابدار'
+                : 'کاربر سیستم');
+
+            const hasAlerts =
+              lowStockProducts.length > 0 ||
+              totalPendingVouchers > 0 ||
+              (formData.enableOfficialTemplate !== false && !isOfficialStoreReady) ||
+              hasUnsavedChanges;
+
+            return (
+              <div className="space-y-5">
+                {/* Actionable Operational Alerts Strip (only shown when real actions are needed) */}
+                {hasAlerts && (
+                  <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                        موارد نیازمند توجه و بررسی
+                      </span>
+                      {hasUnsavedChanges && (
+                        <button
+                          type="button"
+                          onClick={() => handleSave()}
+                          className="text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white px-3 py-1 rounded-lg cursor-pointer transition-colors"
+                        >
+                          ذخیره تغییرات تنظیمات
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2 text-[11px]">
+                      {lowStockProducts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => (isInventoryOn ? onNavigateToTab('inventory') : setActiveSection('modules'))}
+                          className="inline-flex items-center gap-1.5 bg-white hover:bg-amber-100/70 text-amber-900 border border-amber-200 px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-colors"
+                        >
+                          <Boxes className="w-3.5 h-3.5 text-amber-600" />
+                          <span>{toPersianDigits(lowStockProducts.length)} کالا در آستانه کمبود موجودی</span>
+                          <span>←</span>
+                        </button>
+                      )}
+                      {totalPendingVouchers > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => (isInventoryOn ? onNavigateToTab('inventory') : setActiveSection('warehouses'))}
+                          className="inline-flex items-center gap-1.5 bg-white hover:bg-amber-100/70 text-amber-900 border border-amber-200 px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-colors"
+                        >
+                          <Warehouse className="w-3.5 h-3.5 text-amber-600" />
+                          <span>
+                            {overviewStats.pendingExitSlipCount > 0 ? `${toPersianDigits(overviewStats.pendingExitSlipCount)} حواله خروج` : ''}
+                            {overviewStats.pendingExitSlipCount > 0 && overviewStats.pendingInboundCount > 0 ? ' و ' : ''}
+                            {overviewStats.pendingInboundCount > 0 ? `${toPersianDigits(overviewStats.pendingInboundCount)} حواله ورود` : ''}{' '}
+                            تاییدنشده
+                          </span>
+                          <span>←</span>
+                        </button>
+                      )}
+                      {formData.enableOfficialTemplate !== false && !isOfficialStoreReady && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('store')}
+                          className="inline-flex items-center gap-1.5 bg-white hover:bg-amber-100/70 text-amber-900 border border-amber-200 px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-colors"
+                        >
+                          <Building2 className="w-3.5 h-3.5 text-amber-600" />
+                          <span>مشخصات رسمی فروشنده (کد اقتصادی/نشانی) ناقص است</span>
+                          <span>←</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Component Health Cards (Balanced 3-column grid on desktop) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {/* 1. Sales & Invoices Component */}
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+                          <ReceiptText className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <span className="text-xs font-black text-slate-800 block">فروش و صدور فاکتور</span>
+                          <span className="text-[10px] text-slate-400">
+                            {isProformaOn ? `${toPersianDigits(proformaInvoices.length)} پیش‌فاکتور ثبت‌شده` : 'پیش‌فاکتور غیرفعال'}
+                          </span>
+                        </div>
                       </div>
-                      <span className="text-xs font-bold text-slate-800">سامانه صدور فاکتور</span>
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs" title="فعال"></span>
                     </div>
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs"></span>
+                    <div>
+                      <div className="text-xl font-black text-slate-900">
+                        {toPersianDigits(salesInvoices.length)} فاکتور قطعی
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>فروش کل: <strong className="text-emerald-700">{formatPrice(totalRevenue, formData.currency)}</strong></span>
+                        {totalReceivables > 0 && (
+                          <span className="text-amber-700">• مانده مطالبات: {formatPrice(totalReceivables, formData.currency)}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateToTab('invoices')}
+                        className="text-emerald-700 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>لیست فاکتورها</span>
+                        <span>←</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('invoices')}
+                        className="text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                        title="لیست فاکتورها و خروجی CSV حسابداری"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>خروجی CSV</span>
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <div className="text-xl font-black text-slate-900">
-                      {toPersianDigits(invoices.length)} فاکتور
+
+                  {/* 2. Inventory & Warehouses Component */}
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
+                          <Boxes className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <span className="text-xs font-black text-slate-800 block">انبارداری و کالاها</span>
+                          <span className="text-[10px] text-slate-400">
+                            {toPersianDigits(warehousesCount)} انبار تعریف‌شده • {toPersianDigits(movements.length)} گردش
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full ${isInventoryOn ? 'bg-emerald-500' : 'bg-slate-300'}`}
+                        title={isInventoryOn ? 'فعال' : 'غیرفعال'}
+                      ></span>
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-1">
-                      گردش فروش: {formatPrice(totalRevenue, formData.currency)}
+                    <div>
+                      <div className="text-xl font-black text-slate-900">
+                        {toPersianDigits(products.length)} قلم کالا
+                      </div>
+                      <div className={`text-[11px] font-medium mt-1 ${lowStockProducts.length > 0 ? 'text-amber-600' : 'text-emerald-700'}`}>
+                        {lowStockProducts.length > 0
+                          ? `${toPersianDigits(lowStockProducts.length)} کالا نیازمند سفارش مجدد`
+                          : 'موجودی کالاها متعادل است'}
+                        {totalPendingVouchers > 0 && (
+                          <span className="text-slate-500"> • {toPersianDigits(totalPendingVouchers)} حواله در انتظار</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
+                      {isInventoryOn ? (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateToTab('inventory')}
+                          className="text-blue-700 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>مدیریت انبار</span>
+                          <span>←</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('modules')}
+                          className="text-slate-600 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>فعال‌سازی ماژول</span>
+                          <span>←</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        id="admin-overview-warehouses-btn"
+                        onClick={() => setActiveSection('warehouses')}
+                        className="text-amber-800 bg-amber-50 hover:bg-amber-100 px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                        title="تنظیمات و تعریف انبارها"
+                      >
+                        <Warehouse className="w-3.5 h-3.5 text-amber-600" />
+                        <span>انبارها</span>
+                      </button>
                     </div>
                   </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => onNavigateToTab('invoices')}
-                      className="text-emerald-700 font-bold hover:underline text-right flex items-center gap-1 cursor-pointer"
-                    >
-                      <span>مشاهده فاکتورها</span>
-                      <span>←</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveSection('invoices')}
-                      className="text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                      title="لیست فاکتورها و خروجی CSV حسابداری در پنل مدیریت"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>خروجی CSV</span>
-                    </button>
+
+                  {/* 3. Customers & Customer Portal Component */}
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 bg-purple-50 text-purple-600 rounded-xl">
+                          <Users className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <span className="text-xs font-black text-slate-800 block">مشتریان و لینک آنلاین</span>
+                          <span className="text-[10px] text-slate-400">
+                            {isWebInvoiceOn
+                              ? `${toPersianDigits(activeShareLinksCount)} لینک فعال مشتری`
+                              : 'نسخه آنلاین غیرفعال'}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full ${isCustomersOn ? 'bg-emerald-500' : 'bg-slate-300'}`}
+                        title={isCustomersOn ? 'فعال' : 'غیرفعال'}
+                      ></span>
+                    </div>
+                    <div>
+                      <div className="text-xl font-black text-slate-900">
+                        {toPersianDigits(customers.length)} مخاطب
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        {isPurchasesOn
+                          ? `${toPersianDigits(overviewStats.purchaseCount)} فاکتور خرید ثبت‌شده`
+                          : 'دفتر حساب و سوابق مشتریان'}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
+                      {isCustomersOn ? (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateToTab('customers')}
+                          className="text-purple-700 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>مدیریت مشتریان</span>
+                          <span>←</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('modules')}
+                          className="text-slate-600 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>فعال‌سازی ماژول</span>
+                          <span>←</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('weblink')}
+                        className="text-purple-800 bg-purple-50 hover:bg-purple-100 px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Globe className="w-3.5 h-3.5 text-purple-600" />
+                        <span>لینک‌ها</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 4. Users & Access Component */}
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+                          <UserCheck className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <span className="text-xs font-black text-slate-800 block">کاربران و دسترسی‌ها</span>
+                          <span className="text-[10px] text-slate-400">نقش جاری: {roleLabel}</span>
+                        </div>
+                      </div>
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs" title="فعال"></span>
+                    </div>
+                    <div>
+                      <div className="text-xl font-black text-slate-900">
+                        {toPersianDigits(overviewStats.activeUsersCount)} از {toPersianDigits(users.length)} کاربر فعال
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1 truncate">
+                        کاربر جاری: {currentUser?.fullName || 'مدیر'}
+                      </div>
+                    </div>
+                    <div className="border-t border-slate-100 pt-2.5">
+                      <button
+                        type="button"
+                        id="admin-overview-users-btn"
+                        onClick={() => setActiveSection('users')}
+                        className="text-xs text-indigo-700 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>تعریف و مدیریت کاربران</span>
+                        <span>←</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 5. Activity Logs Component */}
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 bg-slate-100 text-slate-700 rounded-xl">
+                          <History className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <span className="text-xs font-black text-slate-800 block">لاگ فعالیت سیستم</span>
+                          <span className="text-[10px] text-slate-400">ردگیری اقدامات کاربران</span>
+                        </div>
+                      </div>
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs" title="ثبت خودکار فعال"></span>
+                    </div>
+                    <div>
+                      <div className="text-xl font-black text-slate-900 tabular-nums">
+                        {toPersianDigits(overviewStats.activityLogsCount)} رویداد
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1 truncate" title={overviewStats.latestLog?.actionTitle || ''}>
+                        {overviewStats.latestLog
+                          ? `آخرین: ${overviewStats.latestLog.actionTitle}`
+                          : 'هنوز رویدادی ثبت نشده است'}
+                      </div>
+                    </div>
+                    <div className="border-t border-slate-100 pt-2.5">
+                      <button
+                        type="button"
+                        id="admin-overview-logs-btn"
+                        onClick={() => setActiveSection('logs')}
+                        className="text-xs text-indigo-700 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>مشاهده جدول فیلترپذیر رویدادها</span>
+                        <span>←</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 6. Backup & Data Health Component */}
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 bg-teal-50 text-teal-600 rounded-xl">
+                          <Database className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <span className="text-xs font-black text-slate-800 block">داده، بکاپ و حافظه</span>
+                          <span className="text-[10px] text-slate-400">
+                            {toPersianDigits(adminCategories.length)} دسته‌بندی کالا
+                          </span>
+                        </div>
+                      </div>
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs" title="پایدار"></span>
+                    </div>
+                    <div>
+                      <div className="text-xl font-black text-slate-900 font-mono" dir="ltr">
+                        {storageStats.sizeKB} KB
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        حافظه محلی ({toPersianDigits(storagePercent)}٪ ظرفیت سریع)
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('data')}
+                        className="text-teal-700 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>بکاپ و بازیابی</span>
+                        <span>←</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('categories')}
+                        className="text-slate-700 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg font-bold cursor-pointer transition-colors"
+                      >
+                        دسته‌بندی‌ها
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                {/* Inventory & Warehouses Component */}
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
-                        <Boxes className="w-5 h-5" />
-                      </div>
-                      <span className="text-xs font-bold text-slate-800">ماژول انبارداری</span>
+                {/* System Modules Strip + Clickable Component Configuration Summary */}
+                <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-5">
+                  {/* Modules Live Bar */}
+                  <div className="space-y-2.5 pb-4 border-b border-slate-100">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="font-black text-sm text-slate-800 flex items-center gap-2">
+                        <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
+                        ماژول‌های فعال سامانه ({toPersianDigits(activeModulesCount)} از ۸ ماژول)
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('modules')}
+                        className="text-xs font-bold text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer"
+                      >
+                        تنظیم ماژول‌ها ←
+                      </button>
                     </div>
-                    <span className={`w-2.5 h-2.5 rounded-full ${formData.enableInventory ? 'bg-emerald-500' : 'bg-slate-300'}`}></span>
-                  </div>
-                  <div>
-                    <div className="text-xl font-black text-slate-900">
-                      {toPersianDigits(products.length)} قلم کالا
+                    <div className="flex flex-wrap gap-2">
+                      {systemModulesSummary.map((mod) => (
+                        <button
+                          key={mod.id}
+                          type="button"
+                          onClick={() => setActiveSection('modules')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                            mod.enabled
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                              : 'bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${mod.enabled ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                          <span>{mod.label}</span>
+                        </button>
+                      ))}
                     </div>
-                    <div className="text-[11px] text-amber-600 font-medium mt-1">
-                      {lowStockProducts.length > 0
-                        ? `${toPersianDigits(lowStockProducts.length)} کالا نیازمند سفارش مجدد`
-                        : 'موجودی انبار متعادل'}
-                    </div>
                   </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => onNavigateToTab('inventory')}
-                      className="text-blue-700 font-bold hover:underline text-right flex items-center gap-1 cursor-pointer"
-                    >
-                      <span>کاردکس کالا</span>
-                      <span>←</span>
-                    </button>
-                    <button
-                      type="button"
-                      id="admin-overview-warehouses-btn"
-                      onClick={() => setActiveSection('warehouses')}
-                      className="text-amber-800 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                      title="تنظیمات و تعریف انبارها در پنل مدیریت"
-                    >
-                      <Warehouse className="w-3.5 h-3.5 text-amber-600" />
-                      <span>تعریف انبارها</span>
-                    </button>
-                  </div>
-                </div>
 
-                {/* Customers Component */}
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="p-2 bg-purple-50 text-purple-600 rounded-xl">
-                        <Users className="w-5 h-5" />
-                      </div>
-                      <span className="text-xs font-bold text-slate-800">دفتر مشتریان</span>
-                    </div>
-                    <span className={`w-2.5 h-2.5 rounded-full ${formData.enableCustomers ? 'bg-emerald-500' : 'bg-slate-300'}`}></span>
-                  </div>
-                  <div>
-                    <div className="text-xl font-black text-slate-900">
-                      {toPersianDigits(customers.length)} مخاطب
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-1">
-                      دفتر حساب و سوابق مشتریان
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateToTab('customers')}
-                    className="mt-3 text-xs text-purple-700 font-bold hover:underline text-right flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>مدیریت مشتریان</span>
-                    <span>←</span>
-                  </button>
-                </div>
+                  {/* Operational Rules & Integrations Status */}
+                  <div className="space-y-3">
+                    <h4 className="font-black text-xs text-slate-600">خلاصه وضعیت قوانین، چاپ و ارتباطات (کلیک برای ویرایش)</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('invoice')}
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-emerald-50/50 border border-slate-200/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                      >
+                        <span className="font-medium text-slate-700">کسر خودکار موجودی از انبار:</span>
+                        <span className={`font-bold px-2 py-0.5 rounded-md ${formData.autoDeductStock !== false ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                          {formData.autoDeductStock !== false ? 'فعال' : 'غیرفعال'}
+                        </span>
+                      </button>
 
-                {/* Users & Access Component */}
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
-                        <UserCheck className="w-5 h-5" />
-                      </div>
-                      <span className="text-xs font-bold text-slate-800">کاربران و دسترسی‌ها</span>
-                    </div>
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs"></span>
-                  </div>
-                  <div>
-                    <div className="text-xl font-black text-slate-900">
-                      {toPersianDigits(users.length)} کاربر فعال
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-1 truncate">
-                      کاربر جاری: {currentUser.fullName}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    id="admin-overview-users-btn"
-                    onClick={() => setActiveSection('users')}
-                    className="mt-3 text-xs text-indigo-700 font-bold hover:underline text-right flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>تعریف و مدیریت کاربران</span>
-                    <span>←</span>
-                  </button>
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('invoice')}
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-emerald-50/50 border border-slate-200/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                      >
+                        <span className="font-medium text-slate-700">فروش با موجودی منفی:</span>
+                        <span className={`font-bold px-2 py-0.5 rounded-md ${formData.allowNegativeStock ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'}`}>
+                          {formData.allowNegativeStock ? 'مجاز' : 'مسدود (کنترل موجودی)'}
+                        </span>
+                      </button>
 
-                {/* Activity Logs Component */}
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="p-2 bg-slate-100 text-slate-700 rounded-xl">
-                        <History className="w-5 h-5" />
-                      </div>
-                      <span className="text-xs font-bold text-slate-800">لاگ فعالیت سیستم</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('invoice')}
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-emerald-50/50 border border-slate-200/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                      >
+                        <span className="font-medium text-slate-700">مالیات ارزش افزوده فاکتور رسمی:</span>
+                        <span className="font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                          {toPersianDigits(officialTaxDisplay)}٪ {formData.autoApplyOfficialTax !== false ? '(اعمال خودکار)' : '(دستی)'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('invoice')}
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-emerald-50/50 border border-slate-200/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                      >
+                        <span className="font-medium text-slate-700">مالیات عمومی فاکتورهای عادی:</span>
+                        <span className={`font-bold px-2 py-0.5 rounded-md ${formData.taxEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
+                          {formData.taxEnabled ? `${toPersianDigits(formData.taxPercent)}٪ فعال` : 'غیرفعال'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('templates')}
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-emerald-50/50 border border-slate-200/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                      >
+                        <span className="font-medium text-slate-700">قالب چاپ و روش‌های تسویه:</span>
+                        <span className="font-bold text-slate-800 bg-slate-200/80 px-2 py-0.5 rounded-md">
+                          {defaultTemplateLabel} • {toPersianDigits(activePaymentMethodsCount)} روش فعال
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('warehouses')}
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-emerald-50/50 border border-slate-200/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                      >
+                        <span className="font-medium text-slate-700">انبار پیش‌فرض حواله خروج:</span>
+                        <span className="font-bold text-slate-800 bg-slate-200/80 px-2 py-0.5 rounded-md truncate max-w-[180px]">
+                          {defaultWarehouse?.name || formData.originWarehouseName || 'تعریف‌نشده'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('store')}
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-emerald-50/50 border border-slate-200/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                      >
+                        <span className="font-medium text-slate-700">واحد پولی و مشخصات رسمی:</span>
+                        <span className={`font-bold px-2 py-0.5 rounded-md ${isOfficialStoreReady ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                          {formData.currency} • {isOfficialStoreReady ? 'آماده فاکتور رسمی' : 'ناقص'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('telegram')}
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-emerald-50/50 border border-slate-200/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                      >
+                        <span className="font-medium text-slate-700">ربات تلگرام و هوش مصنوعی:</span>
+                        <span className={`font-bold px-2 py-0.5 rounded-md ${formData.telegramBotEnabled ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-700'}`}>
+                          {formData.telegramBotEnabled ? 'متصل و فعال' : 'غیرفعال'}
+                          {formData.aiVoiceInboundEnabled ? ' • ویس AI فعال' : ''}
+                        </span>
+                      </button>
                     </div>
                   </div>
-                  <div>
-                    <div className="text-xl font-black text-slate-900 tabular-nums">
-                      {toPersianDigits(StorageService.getActivityLogs().length)} رویداد
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-1 truncate">
-                      ردگیری آنی و ممیزی اقدامات کاربران
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    id="admin-overview-logs-btn"
-                    onClick={() => setActiveSection('logs')}
-                    className="mt-3 text-xs text-indigo-700 font-bold hover:underline text-right flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>مشاهده نمای ویژوال و جدول فیلترپذیر</span>
-                    <span>←</span>
-                  </button>
                 </div>
               </div>
-
-              {/* Quick Actions Panel */}
-              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">
-                <h3 className="font-bold text-sm text-slate-800 flex items-center gap-2">
-                  <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
-                  وضعیت اجزای فعال در سیستم
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                    <span className="font-medium text-slate-700">کسر خودکار موجودی از انبار با صدور فاکتور:</span>
-                    <span className={`font-bold px-2 py-0.5 rounded-md ${formData.autoDeductStock ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                      {formData.autoDeductStock ? 'فعال' : 'غیرفعال'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                    <span className="font-medium text-slate-700">فروش کالای ناموجود یا منفی:</span>
-                    <span className={`font-bold px-2 py-0.5 rounded-md ${formData.allowNegativeStock ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'}`}>
-                      {formData.allowNegativeStock ? 'مجاز' : 'غیرمجاز (کنترل موجودی)'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                    <span className="font-medium text-slate-700">مالیات ارزش افزوده فاکتور رسمی:</span>
-                    <span className="font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
-                      {toPersianDigits(formData.officialTaxPercent || formData.taxPercent || 10)}٪ {formData.autoApplyOfficialTax !== false ? '(اعمال خودکار با تم رسمی)' : ''}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                    <span className="font-medium text-slate-700">مالیات عمومی در سایر فاکتورها:</span>
-                    <span className={`font-bold px-2 py-0.5 rounded-md ${formData.taxEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
-                      {formData.taxEnabled ? `${toPersianDigits(formData.taxPercent)}٪ فعال` : 'غیرفعال'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                    <span className="font-medium text-slate-700">واحد پولی محاسبات:</span>
-                    <span className="font-bold text-slate-800 bg-slate-200/80 px-2 py-0.5 rounded-md">
-                      {formData.currency}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* 1.5. INVOICES & ACCOUNTING CSV EXPORT (لیست فاکتورها و خروجی حسابداری) */}
           {canAccessFullAdmin && activeSection === 'invoices' && (
@@ -1582,434 +2111,937 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
           {/* 2. MODULES CONTROL (کنترل ماژول‌های سیستم) */}
           {canAccessFullAdmin && activeSection === 'modules' && (
-            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-6">
-              <div>
-                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                  <SlidersHorizontal className="w-5 h-5 text-emerald-600" />
-                  فعال یا غیرفعال‌سازی ماژول‌ها و تب‌های سامانه
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  می‌توانید بخش‌هایی از نرم‌افزار که نیاز ندارید را خاموش کنید تا ظاهر برنامه خلوت‌تر و سریع‌تر شود.
-                </p>
-              </div>
-
-              {/* Branding & App Title Configuration */}
-              <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/90 space-y-4">
-                <div className="flex items-center gap-2">
-                  <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
-                  <span className="font-bold text-xs sm:text-sm text-slate-900">
-                    نام و عنوان اصلی نرم‌افزار در سربرگ
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-6">
+              <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <label className="block text-slate-700 font-bold mb-1 text-xs">
-                      نام برنامه (عنوان بالای صفحه)
-                    </label>
-                    <input
-                      type="text"
-                      name="appName"
-                      id="admin-app-name-input"
-                      value={formData.appName || ''}
-                      onChange={handleInputChange}
-                      placeholder="سیستم فاکتور و انبارداری"
-                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-                    />
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      عنوان دلخواه برای نرم‌افزار که در گوشه راست بالای سربرگ نمایش داده می‌شود.
+                    <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                      <SlidersHorizontal className="w-5 h-5 text-emerald-600" />
+                      کنترل ماژول‌های سیستم و بخش‌های سامانه
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      بخش‌های غیرضروری را خاموش کنید تا منوی کناری و فرم‌ها خلوت‌تر شوند. تغییرات بلافاصله در پیش‌نمایش سایدبار نمایش داده می‌شوند.
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    id="modules-enable-all-btn"
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        enableInventory: true,
+                        enablePurchases: true,
+                        enableCustomers: true,
+                        enablePayments: true,
+                        enableReports: true,
+                        enableProforma: true,
+                        enableDirectTransfers: true,
+                        webInvoiceEnabled: true,
+                      }))
+                    }
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>فعال‌سازی همه ماژول‌ها</span>
+                  </button>
+                </div>
 
-                  <div className="flex flex-col justify-between">
+                {/* Branding & App Title Configuration */}
+                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/90 space-y-4">
+                  <div className="flex items-center gap-2">
+                    <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
+                    <span className="font-bold text-xs sm:text-sm text-slate-900">
+                      نام و عنوان اصلی نرم‌افزار در سربرگ و سایدبار
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <span className="block text-slate-700 font-bold mb-1 text-xs">
-                        نشان «نسخه فروشگاهی» در بالای صفحه
-                      </span>
-                      <p className="text-[10px] text-slate-400">
-                        فعال یا غیرفعال کردن برچسب سبز رنگ «نسخه فروشگاهی» کنار نام برنامه.
+                      <label className="block text-slate-700 font-bold mb-1 text-xs">
+                        نام برنامه (عنوان بالای صفحه)
+                      </label>
+                      <input
+                        type="text"
+                        name="appName"
+                        id="admin-app-name-input"
+                        value={formData.appName || ''}
+                        onChange={handleInputChange}
+                        placeholder="مافی"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                      />
+                      <p className="text-[10px] text-slate-400 mt-1">
+                        عنوان دلخواه برای نرم‌افزار که در بالای سربرگ و سایدبار نمایش داده می‌شود.
                       </p>
                     </div>
 
-                    <div className="pt-2 flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-600">
-                        {formData.showStoreEditionBadge !== false ? 'فعال (نمایش در سربرگ)' : 'غیرفعال (مخفی)'}
-                      </span>
+                    <div className="flex flex-col justify-between">
+                      <div>
+                        <span className="block text-slate-700 font-bold mb-1 text-xs">
+                          نشان «نسخه فروشگاهی» در بالای صفحه
+                        </span>
+                        <p className="text-[10px] text-slate-400">
+                          فعال یا غیرفعال کردن برچسب سبز رنگ «نسخه فروشگاهی» کنار نام برنامه.
+                        </p>
+                      </div>
+
+                      <div className="pt-2 flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-600">
+                          {formData.showStoreEditionBadge !== false ? 'فعال (نمایش در سربرگ)' : 'غیرفعال (مخفی)'}
+                        </span>
+                        <button
+                          type="button"
+                          id="toggle-store-edition-badge-btn"
+                          onClick={() => handleToggle('showStoreEditionBadge')}
+                          className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                            formData.showStoreEditionBadge !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                          }`}
+                        >
+                          <div
+                            className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                              formData.showStoreEditionBadge !== false ? '-translate-x-5.5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Split Grid: Module Toggles + Live Sidebar Preview */}
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                  {/* Left/Main Column: Module Switches */}
+                  <div className="xl:col-span-7 divide-y divide-slate-100 space-y-4">
+                    {/* Module 1: Inventory */}
+                    <div className="pt-2 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Boxes className="w-4 h-4 text-emerald-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            ماژول انبارداری و کاردکس کالا
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          نمایش تب انبار در منوی اصلی، تعریف کالا، مدیریت موجودی، حواله ورود و خروج و گردش کالا.
+                        </p>
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            id="modules-goto-warehouses-btn"
+                            onClick={() => setActiveSection('warehouses')}
+                            className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 bg-amber-50 hover:bg-amber-100 font-bold px-2.5 py-1 rounded-lg border border-amber-200 transition-colors cursor-pointer"
+                          >
+                            <Warehouse className="w-3.5 h-3.5 text-amber-600" />
+                            <span>پیکربندی انبارها و انبار مبدأ حواله خروج</span>
+                            <span>←</span>
+                          </button>
+                        </div>
+                      </div>
                       <button
                         type="button"
-                        id="toggle-store-edition-badge-btn"
-                        onClick={() => handleToggle('showStoreEditionBadge')}
+                        id="toggle-module-inventory-btn"
+                        onClick={() => handleToggle('enableInventory')}
                         className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                          formData.showStoreEditionBadge !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                          formData.enableInventory !== false ? 'bg-emerald-600' : 'bg-slate-300'
                         }`}
                       >
                         <div
                           className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                            formData.showStoreEditionBadge !== false ? '-translate-x-5.5' : 'translate-x-0'
+                            formData.enableInventory !== false ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Module 2: Purchases */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <ShoppingCart className="w-4 h-4 text-teal-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            ماژول فاکتورهای خرید کالا
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          ثبت فاکتور خرید از تأمین‌کنندگان، محاسبه بهای تمام‌شده و صدور خودکار حواله ورود به انبار.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-purchases-btn"
+                        onClick={() => handleToggle('enablePurchases')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          formData.enablePurchases !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.enablePurchases !== false ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Module 3: Customers */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Users className="w-4 h-4 text-purple-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            ماژول مدیریت مشتریان و خریداران
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          نمایش تب مشتریان در منو، ثبت مشخصات، شماره تماس، کد اقتصادی و سوابق خریدهای هر مشتری.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-customers-btn"
+                        onClick={() => handleToggle('enableCustomers')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          formData.enableCustomers !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.enableCustomers !== false ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Module 4: Payments */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Wallet className="w-4 h-4 text-indigo-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            ماژول دریافت و پرداخت‌ها
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          ثبت مستقل دریافت‌های نقدی، کارتخوان، چک و حواله، مدیریت سررسید چک‌ها و تسویه حساب مشتریان.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-payments-btn"
+                        onClick={() => handleToggle('enablePayments')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          formData.enablePayments !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.enablePayments !== false ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Module 5: Reports */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <BarChart3 className="w-4 h-4 text-blue-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            ماژول گزارشات تحلیلی و سود و زیان
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          محاسبه خودکار سود ناخالص، درآمد کل، پرفروش‌ترین کالاها و نمودار ماهانه فروش.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-reports-btn"
+                        onClick={() => handleToggle('enableReports')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          formData.enableReports !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.enableReports !== false ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Module 6: Proforma */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <FileCheck className="w-4 h-4 text-orange-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            ماژول صدور پیش‌فاکتورها
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          امکان ثبت پیش‌فاکتور بدون کسر موجودی انبار و تبدیل یک‌کلیکی به فاکتور رسمی فروش.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-proforma-btn"
+                        onClick={() => handleToggle('enableProforma')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          formData.enableProforma !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.enableProforma !== false ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Module 7: Direct Transfers (امانی و تعمیرات) */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <ArrowRightLeft className="w-4 h-4 text-rose-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            ماژول حواله‌های امانی و تعمیرات
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          ثبت ورود و خروج کالای امانی یا تعمیراتی بدون نیاز به صدور فاکتور فروش (زیرمجموعه انبار).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-transfers-btn"
+                        onClick={() => handleToggle('enableDirectTransfers')}
+                        disabled={formData.enableInventory === false}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors shrink-0 ${
+                          formData.enableInventory === false
+                            ? 'bg-slate-200 opacity-60 cursor-not-allowed'
+                            : formData.enableDirectTransfers !== false
+                            ? 'bg-emerald-600 cursor-pointer'
+                            : 'bg-slate-300 cursor-pointer'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.enableInventory !== false && formData.enableDirectTransfers !== false
+                              ? '-translate-x-5.5'
+                              : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Module 8: Public Web Invoice / Online Customer Version */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Globe className="w-4 h-4 text-sky-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            ماژول نسخه آنلاین و لینک مشتری
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          تولید لینک اختصاصی و امن برای مشاهده آنلاین فاکتور و دانلود PDF توسط مشتری.
+                        </p>
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            id="modules-goto-weblink-btn"
+                            onClick={() => setActiveSection('weblink')}
+                            className="inline-flex items-center gap-1.5 text-[11px] text-sky-700 bg-sky-50 hover:bg-sky-100 font-bold px-2.5 py-1 rounded-lg border border-sky-200 transition-colors cursor-pointer"
+                          >
+                            <Globe className="w-3.5 h-3.5 text-sky-600" />
+                            <span>مدیریت لینک‌های آنلاین و تنظیمات پورتال</span>
+                            <span>←</span>
+                          </button>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-weblink-btn"
+                        onClick={() => handleToggle('webInvoiceEnabled')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          formData.webInvoiceEnabled !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.webInvoiceEnabled !== false ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Indicator 1: Low Stock Alert in Header */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-500" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            نمایش نشانگر هشدار کمبود موجودی در بالای صفحه
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          اگر کالایی به حداقل موجودی برسد، دکمه هشدار در نوار بالای صفحه و موبایل ظاهر می‌شود.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-lowstock-btn"
+                        onClick={() => handleToggle('showLowStockAlerts')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          formData.showLowStockAlerts !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.showLowStockAlerts !== false ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Indicator 2: Header Clock */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Clock className="w-4 h-4 text-slate-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            نمایش ساعت و تاریخ زنده در سربرگ
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          نمایش تاریخ روز شمسی و ساعت جاری در نوار بالایی صفحه.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-clock-btn"
+                        onClick={() => handleToggle('showHeaderClock')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          formData.showHeaderClock !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.showHeaderClock !== false ? '-translate-x-5.5' : 'translate-x-0'
                           }`}
                         />
                       </button>
                     </div>
                   </div>
-                </div>
-              </div>
 
-              <div className="divide-y divide-slate-100 space-y-4 pt-2">
-                {/* Module 1: Inventory */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Boxes className="w-4 h-4 text-emerald-600" />
-                      <span className="font-bold text-xs sm:text-sm text-slate-800">
-                        ماژول انبارداری و کاردکس کالا
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      نمایش تب انبار در منوی اصلی، تعریف کالا، مدیریت موجودی، ورود و خروج کالا و گردش کالا.
-                    </p>
-                    <div className="pt-1">
-                      <button
-                        type="button"
-                        id="modules-goto-warehouses-btn"
-                        onClick={() => setActiveSection('warehouses')}
-                        className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 bg-amber-50 hover:bg-amber-100 font-bold px-2.5 py-1 rounded-lg border border-amber-200 transition-colors cursor-pointer"
-                      >
-                        <Warehouse className="w-3.5 h-3.5 text-amber-600" />
-                        <span>پیکربندی انبارها و انبار مبدأ حواله خروج</span>
-                        <span>←</span>
-                      </button>
+                  {/* Right Column: Live Sidebar Preview */}
+                  <div className="xl:col-span-5 xl:sticky xl:top-6">
+                    <div
+                      id="admin-live-sidebar-preview"
+                      className="rounded-2xl border border-slate-200 bg-slate-900 text-slate-100 p-4 shadow-md space-y-4"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center shrink-0">
+                            <LayoutDashboard className="w-4 h-4 text-emerald-400" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-black text-xs text-white truncate">
+                                {formData.appName?.trim() || 'مافی'}
+                              </span>
+                              {formData.showStoreEditionBadge !== false && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                  نسخه فروشگاهی
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[10px] text-slate-400">پیش‌نمایش زنده سایدبار سیستم</p>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-emerald-300 border border-slate-700 shrink-0">
+                          زنده
+                        </span>
+                      </div>
+
+                      {/* Primary Action Preview */}
+                      <div className="rounded-xl bg-emerald-600/90 px-3 py-2 flex items-center justify-between text-xs font-bold text-white shadow-xs">
+                        <span className="flex items-center gap-2">
+                          <ReceiptText className="w-4 h-4" />
+                          <span>ثبت فاکتور جدید</span>
+                        </span>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-md font-bold ${
+                            formData.enableProforma !== false
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-900/40 text-slate-200 line-through'
+                          }`}
+                        >
+                          {formData.enableProforma !== false ? '+ پیش‌فاکتور فعال' : 'پیش‌فاکتور مخفی'}
+                        </span>
+                      </div>
+
+                      {/* Sidebar Menu Items Live Preview */}
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] font-bold text-slate-400 px-1">بخش‌ها و دسترسی‌های منوی کناری</p>
+                        {[
+                          {
+                            id: 'dashboard',
+                            label: 'پیشخوان و داشبورد',
+                            icon: LayoutDashboard,
+                            active: true,
+                            note: 'همیشه فعال',
+                          },
+                          {
+                            id: 'invoices',
+                            label: 'لیست و مدیریت فاکتورها',
+                            icon: ReceiptText,
+                            active: true,
+                            note: formData.webInvoiceEnabled !== false ? 'لینک آنلاین فعال' : 'بدون لینک آنلاین',
+                          },
+                          {
+                            id: 'purchases',
+                            label: 'فاکتورهای خرید کالا',
+                            icon: ShoppingCart,
+                            active: formData.enablePurchases !== false,
+                          },
+                          {
+                            id: 'inventory',
+                            label: 'مدیریت انبار و کالا',
+                            icon: Boxes,
+                            active: formData.enableInventory !== false,
+                            subTag:
+                              formData.enableInventory !== false
+                                ? formData.enableDirectTransfers !== false
+                                  ? 'شامل امانی و تعمیرات'
+                                  : 'بدون امانی/تعمیرات'
+                                : undefined,
+                          },
+                          {
+                            id: 'customers',
+                            label: 'مشتریان و صورتحساب',
+                            icon: Users,
+                            active: formData.enableCustomers !== false,
+                          },
+                          {
+                            id: 'payments',
+                            label: 'دریافت و پرداخت‌ها',
+                            icon: Wallet,
+                            active: formData.enablePayments !== false,
+                          },
+                          {
+                            id: 'reports',
+                            label: 'گزارشات و نمودارها',
+                            icon: BarChart3,
+                            active: formData.enableReports !== false,
+                          },
+                        ].map((item) => {
+                          const Icon = item.icon;
+                          return (
+                            <div
+                              key={item.id}
+                              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition-all ${
+                                item.active
+                                  ? 'bg-slate-800/80 border-slate-700/80 text-white'
+                                  : 'bg-slate-900/60 border-slate-800/60 text-slate-500 opacity-60'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Icon className={`w-3.5 h-3.5 shrink-0 ${item.active ? 'text-emerald-400' : 'text-slate-600'}`} />
+                                <span className={`font-bold truncate ${!item.active ? 'line-through' : ''}`}>
+                                  {item.label}
+                                </span>
+                                {item.subTag && (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-700/80 text-slate-300 shrink-0">
+                                    {item.subTag}
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                                  item.active
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {item.active ? item.note || 'نمایش' : 'مخفی'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Additional Active Capabilities Summary */}
+                      <div className="pt-2 border-t border-slate-800 grid grid-cols-2 gap-2 text-[10px]">
+                        <div
+                          className={`rounded-xl px-2.5 py-2 border flex items-center justify-between ${
+                            formData.enableDirectTransfers !== false && formData.enableInventory !== false
+                              ? 'bg-slate-800/70 border-slate-700 text-slate-200'
+                              : 'bg-slate-900 border-slate-800 text-slate-500'
+                          }`}
+                        >
+                          <span className="font-bold">امانی و تعمیرات</span>
+                          <span className={formData.enableDirectTransfers !== false && formData.enableInventory !== false ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                            {formData.enableDirectTransfers !== false && formData.enableInventory !== false ? 'فعال' : 'خاموش'}
+                          </span>
+                        </div>
+                        <div
+                          className={`rounded-xl px-2.5 py-2 border flex items-center justify-between ${
+                            formData.webInvoiceEnabled !== false
+                              ? 'bg-slate-800/70 border-slate-700 text-slate-200'
+                              : 'bg-slate-900 border-slate-800 text-slate-500'
+                          }`}
+                        >
+                          <span className="font-bold">نسخه آنلاین مشتری</span>
+                          <span className={formData.webInvoiceEnabled !== false ? 'text-sky-400 font-bold' : 'text-slate-500'}>
+                            {formData.webInvoiceEnabled !== false ? 'فعال' : 'خاموش'}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('enableInventory')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.enableInventory ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.enableInventory ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Module 2: Customers */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Users className="w-4 h-4 text-purple-600" />
-                      <span className="font-bold text-xs sm:text-sm text-slate-800">
-                        ماژول مدیریت مشتریان و خریداران
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      نمایش تب مشتریان در منو، ثبت مشخصات، شماره تماس، کد اقتصادی و سوابق خریدهای هر مشتری.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('enableCustomers')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.enableCustomers ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.enableCustomers ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Module 3: Reports */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <BarChart3 className="w-4 h-4 text-blue-600" />
-                      <span className="font-bold text-xs sm:text-sm text-slate-800">
-                        ماژول گزارشات تحلیلی و سود و زیان
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      محاسبه خودکار سود ناخالص، درآمد کل، پرفروش‌ترین کالاها و نمودار ماهانه فروش.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('enableReports')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.enableReports ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.enableReports ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Module 4: Low Stock Alert in Header */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-500" />
-                      <span className="font-bold text-xs sm:text-sm text-slate-800">
-                        نمایش نشانگر هشدار کمبود موجودی در بالای صفحه
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      اگر کالایی به حداقل موجودی برسد، دکمه چشمک‌زن قرمز/زرد در نوار بالای صفحه ظاهر می‌شود.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('showLowStockAlerts')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.showLowStockAlerts ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.showLowStockAlerts ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Module 5: Header Clock */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-slate-600" />
-                      <span className="font-bold text-xs sm:text-sm text-slate-800">
-                        نمایش ساعت و تاریخ زنده در سربرگ
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      نمایش تاریخ روز شمسی و ساعت جاری در نوار بالایی صفحه.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('showHeaderClock')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.showHeaderClock ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.showHeaderClock ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
                 </div>
               </div>
             </div>
           )}
 
           {/* 3. INVOICE BUILDER RULES (قوانین و رفتار فاکتورساز) */}
-          {canAccessFullAdmin && activeSection === 'invoice' && (
-            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-6">
-              <div>
-                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                  <ReceiptText className="w-5 h-5 text-emerald-600" />
-                  کنترل رفتار و فیلدهای فرم صدور فاکتور
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  مشخص کنید در هنگام ثبت فاکتور کدام گزینه‌ها، مالیات، تخفیف‌ها و رفتار انبارداری اعمال گردند.
-                </p>
-              </div>
+          {canAccessFullAdmin && activeSection === 'invoice' && (() => {
+            const isAutoDeductOn = formData.autoDeductStock !== false;
+            const isAllowNegativeOn = Boolean(formData.allowNegativeStock);
+            const isItemDiscountOn = formData.enableItemDiscount !== false;
+            const isInvoiceDiscountOn = formData.enableInvoiceDiscount !== false;
+            const isDueDateOn = formData.enableDueDate !== false;
+            const isNotesOn = formData.enableInvoiceNotes !== false;
+            const isAutoPrintOn = Boolean(formData.autoPrintAfterSave);
+            const isAutoApplyOfficialTaxOn = formData.autoApplyOfficialTax !== false;
+            const effectiveOfficialTax = clampTaxPercent(Number(formData.officialTaxPercent ?? formData.taxPercent ?? 10));
+            const effectiveRegularTax = clampTaxPercent(Number(formData.taxPercent ?? 10));
+            const activeFieldCount = [isItemDiscountOn, isInvoiceDiscountOn, isDueDateOn, isNotesOn].filter(Boolean).length;
 
-              <div className="divide-y divide-slate-100 space-y-4 pt-2">
-                {/* Rule: Auto Deduct Stock */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="font-bold text-xs sm:text-sm text-slate-800">
-                      کسر خودکار موجودی کالا از انبار با صدور فاکتور
-                    </span>
-                    <p className="text-[11px] text-slate-500">
-                      به محض زدن دکمه ثبت فاکتور، تعداد اقلام از انبار کسر و در کاردکس کالا ثبت می‌گردد.
-                    </p>
+            return (
+              <div className="space-y-5">
+                {/* Summary Header & Readiness Strip */}
+                <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                        <ReceiptText className="w-5 h-5 text-emerald-600" />
+                        کنترل قوانین و رفتار فاکتورساز
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1">
+                        تنظیم رفتار انبارداری، فیلدهای فرم صدور فاکتور، چاپ خودکار و نرخ مالیات عادی و رسمی.
+                      </p>
+                    </div>
+                    {hasUnsavedChanges && (
+                      <button
+                        type="button"
+                        onClick={() => handleSave()}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs cursor-pointer shrink-0 transition-colors"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>ذخیره قوانین جدید</span>
+                      </button>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('autoDeductStock')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.autoDeductStock ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.autoDeductStock ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
+
+                  {/* Live Status Pills */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                    <div className={`p-3 rounded-xl border text-xs ${isAutoDeductOn ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                      <span className="text-[10px] opacity-75 block">رفتار انبار در فروش</span>
+                      <span className="font-black">
+                        {!isAutoDeductOn
+                          ? 'کسر خودکار خاموش'
+                          : isAllowNegativeOn
+                          ? 'کسر خودکار (با مجوز منفی)'
+                          : 'کسر خودکار (کنترل موجودی)'}
+                      </span>
+                    </div>
+
+                    <div className="p-3 rounded-xl border bg-slate-50 border-slate-200 text-slate-800 text-xs">
+                      <span className="text-[10px] text-slate-500 block">فیلدهای فعال فرم</span>
+                      <span className="font-black">{toPersianDigits(activeFieldCount)} از ۴ بخش فعال</span>
+                    </div>
+
+                    <div className={`p-3 rounded-xl border text-xs ${formData.taxEnabled || isAutoApplyOfficialTaxOn ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                      <span className="text-[10px] opacity-75 block">مالیات بر ارزش افزوده</span>
+                      <span className="font-black">
+                        {formData.taxEnabled
+                          ? `عادی ${toPersianDigits(effectiveRegularTax)}٪`
+                          : 'عادی غیرفعال'}{' '}
+                        • رسمی {toPersianDigits(effectiveOfficialTax)}٪
+                      </span>
+                    </div>
+
+                    <div className={`p-3 rounded-xl border text-xs ${isAutoPrintOn ? 'bg-blue-50 border-blue-200 text-blue-900' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                      <span className="text-[10px] opacity-75 block">چاپ پس از ثبت</span>
+                      <span className="font-black">{isAutoPrintOn ? 'چاپ فوری خودکار' : 'انتخاب دستی کاربر'}</span>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Rule: Allow Negative Stock */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="font-bold text-xs sm:text-sm text-slate-800">
-                      مجوز فروش کالا در صورت عدم موجودی کافی (موجودی منفی)
-                    </span>
-                    <p className="text-[11px] text-slate-500">
-                      در صورت فعال بودن، حتی اگر موجودی کالا صفر یا ناکافی باشد، فاکتور صادر می‌شود. در صورت خاموش بودن، سیستم اخطار عدم موجودی می‌دهد.
-                    </p>
+                {/* Card 1: Inventory Control in Invoice Builder */}
+                <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-4">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                    <div>
+                      <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                        <Warehouse className="w-4 h-4 text-emerald-600" />
+                        ۱. کنترل موجودی انبار هنگام صدور فاکتور
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        تعیین نحوه کسر موجودی کالا و واکنش سیستم در زمان کمبود موجودی (پیش‌فاکتورها شامل کسر انبار نمی‌شوند).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('warehouses')}
+                      className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl cursor-pointer transition-colors shrink-0"
+                    >
+                      تنظیمات انبارها
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('allowNegativeStock')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.allowNegativeStock ? 'bg-amber-500' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.allowNegativeStock ? '-translate-x-5.5' : 'translate-x-0'
+
+                  {/* Rule: Auto Deduct Stock */}
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <span className="font-bold text-xs sm:text-sm text-slate-800">
+                        کسر خودکار موجودی کالا از انبار با صدور فاکتور
+                      </span>
+                      <p className="text-[11px] text-slate-500">
+                        به محض ثبت فاکتور قطعی (یا تبدیل پیش‌فاکتور)، تعداد اقلام از موجودی کالا کسر و در کاردکس انبار ثبت می‌شود.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggle('autoDeductStock')}
+                      className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                        isAutoDeductOn ? 'bg-emerald-600' : 'bg-slate-300'
                       }`}
-                    />
-                  </button>
+                    >
+                      <div
+                        className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                          isAutoDeductOn ? '-translate-x-5.5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Rule: Allow Negative Stock (dependent on autoDeductStock) */}
+                  <div className={`pt-4 border-t border-slate-100 flex items-center justify-between gap-4 transition-opacity ${!isAutoDeductOn ? 'opacity-55' : ''}`}>
+                    <div className="space-y-1">
+                      <span className="font-bold text-xs sm:text-sm text-slate-800 flex items-center gap-2">
+                        مجوز فروش کالا در صورت عدم موجودی کافی (موجودی منفی)
+                        {!isAutoDeductOn && (
+                          <span className="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md border border-slate-200">
+                            وابسته به کسر خودکار
+                          </span>
+                        )}
+                      </span>
+                      <p className="text-[11px] text-slate-500">
+                        {isAutoDeductOn
+                          ? 'در صورت فعال بودن، با هشدار کسری موجودی اجازه ثبت داده شده و موجودی می‌تواند منفی شود. در صورت خاموش بودن، ثبت فاکتور با موجودی ناکافی مسدود می‌شود.'
+                          : 'چون کسر خودکار موجودی خاموش است، بررسی موجودی انبار هنگام صدور فاکتور اعمال نمی‌گردد.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!isAutoDeductOn}
+                      onClick={() => isAutoDeductOn && handleToggle('allowNegativeStock')}
+                      className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors shrink-0 ${
+                        !isAutoDeductOn
+                          ? 'bg-slate-200 cursor-not-allowed'
+                          : isAllowNegativeOn
+                          ? 'bg-amber-500 cursor-pointer'
+                          : 'bg-slate-300 cursor-pointer'
+                      }`}
+                    >
+                      <div
+                        className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                          isAllowNegativeOn ? '-translate-x-5.5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
 
-                {/* Rule: Item Discount Field */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="font-bold text-xs sm:text-sm text-slate-800">
-                      ستون تخفیف روی هر قلم کالا
-                    </span>
-                    <p className="text-[11px] text-slate-500">
-                      امکان وارد کردن تخفیف ویژه برای هر ردیف کالا به صورت مجزا در فاکتور.
+                {/* Card 2: Form Fields & Post-Save Behavior */}
+                <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-4">
+                  <div className="pb-2 border-b border-slate-100">
+                    <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                      <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
+                      ۲. فیلدهای فرم، تخفیف‌ها و چاپ خودکار
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      کنترل نمایش فیلدهای تخفیف، سررسید، یادداشت‌ها و باز شدن خودکار پنجره چاپ پس از ثبت سند.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('enableItemDiscount')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.enableItemDiscount ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.enableItemDiscount ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
+
+                  <div className="divide-y divide-slate-100 space-y-4">
+                    {/* Rule: Item Discount Field */}
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <span className="font-bold text-xs sm:text-sm text-slate-800">
+                          تخفیف اختصاصی روی هر ردیف کالا
+                        </span>
+                        <p className="text-[11px] text-slate-500">
+                          امکان وارد کردن مبلغ تخفیف مجزا در پنجره ویرایش هر قلم کالا در فاکتور.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggle('enableItemDiscount')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          isItemDiscountOn ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            isItemDiscountOn ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Rule: Total Invoice Discount */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <span className="font-bold text-xs sm:text-sm text-slate-800">
+                          فیلد تخفیف کلی انتهای فاکتور
+                        </span>
+                        <p className="text-[11px] text-slate-500">
+                          نمایش کادر تخفیف کلی مازاد روی جمع کل اقلام در بخش تسویه فاکتور.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggle('enableInvoiceDiscount')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          isInvoiceDiscountOn ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            isInvoiceDiscountOn ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Rule: Due Date Field */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <span className="font-bold text-xs sm:text-sm text-slate-800">
+                          فیلد تاریخ سررسید و مهلت تسویه فاکتور
+                        </span>
+                        <p className="text-[11px] text-slate-500">
+                          نمایش کادر تاریخ سررسید برای فروش‌های نسیه، اقساطی یا تعیین مهلت پرداخت مشتری.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggle('enableDueDate')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          isDueDateOn ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            isDueDateOn ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Rule: Invoice Notes Field */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <span className="font-bold text-xs sm:text-sm text-slate-800">
+                          کادر یادداشت‌ها و شروط اختصاصی فاکتور
+                        </span>
+                        <p className="text-[11px] text-slate-500">
+                          امکان درج توضیحات، شماره ارسال یا شروط گارانتی اختصاصی برای هر فاکتور در زمان صدور.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggle('enableInvoiceNotes')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          isNotesOn ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            isNotesOn ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Rule: Auto Print After Save */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <span className="font-bold text-xs sm:text-sm text-slate-800">
+                          باز شدن خودکار پیش‌نمایش و چاپ پس از ثبت (Auto-Print)
+                        </span>
+                        <p className="text-[11px] text-slate-500">
+                          بلافاصله پس از ثبت نهایی فاکتور یا پیش‌فاکتور، پنجره چاپ و خروجی PDF به صورت خودکار باز می‌شود.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggle('autoPrintAfterSave')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          isAutoPrintOn ? 'bg-blue-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            isAutoPrintOn ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Rule: Total Invoice Discount */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="font-bold text-xs sm:text-sm text-slate-800">
-                      فیلد تخفیف کلی انتهای فاکتور
-                    </span>
-                    <p className="text-[11px] text-slate-500">
-                      نمایش کادر تخفیف کلی بر روی کل جمع اقلام در انتهای فرم فاکتور.
-                    </p>
+                {/* Card 3: VAT & Official Invoice Tax Rules */}
+                <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                    <div>
+                      <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                        <Percent className="w-4 h-4 text-emerald-600" />
+                        ۳. تنظیمات مالیات بر ارزش افزوده و فاکتورهای رسمی
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        مرجع واحد تعیین نرخ درصد مالیات قانونی برای فاکتورهای عادی و فاکتور رسمی دارایی (بازه مجاز ۰ تا ۱۰۰٪).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSection('templates');
+                        setTemplatesSubTab('templates');
+                      }}
+                      className="text-[11px] font-bold text-slate-700 hover:text-emerald-800 bg-slate-100 hover:bg-emerald-50 border border-slate-200 px-3 py-1.5 rounded-xl cursor-pointer transition-colors shrink-0 self-start sm:self-auto"
+                    >
+                      قالب‌ها و روش‌های پرداخت
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('enableInvoiceDiscount')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.enableInvoiceDiscount ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.enableInvoiceDiscount ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
 
-                {/* Rule: Due Date Field */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="font-bold text-xs sm:text-sm text-slate-800">
-                      فیلد تاریخ سررسید و تسویه فاکتور
-                    </span>
-                    <p className="text-[11px] text-slate-500">
-                      مناسب برای فروش‌های نسیه، چک یا تعیین مهلت پرداخت مشتری.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('enableDueDate')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.enableDueDate ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.enableDueDate ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Rule: Invoice Notes Field */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="font-bold text-xs sm:text-sm text-slate-800">
-                      کادر یادداشت‌ها و شروط فاکتور
-                    </span>
-                    <p className="text-[11px] text-slate-500">
-                      امکان درج توضیحات اختصاصی برای هر فاکتور در هنگام صدور.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('enableInvoiceNotes')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.enableInvoiceNotes ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.enableInvoiceNotes ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Rule: Auto Print After Save */}
-                <div className="pt-4 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="font-bold text-xs sm:text-sm text-slate-800">
-                      چاپ فوری پس از ثبت (Auto-Print)
-                    </span>
-                    <p className="text-[11px] text-slate-500">
-                      به محض کلیک روی «ثبت فاکتور»، پنجره پیش‌نمایش و چاپگر مستقیماً باز می‌شود.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('autoPrintAfterSave')}
-                    className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                      formData.autoPrintAfterSave ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
-                        formData.autoPrintAfterSave ? '-translate-x-5.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Tax Configuration Box */}
-                <div className="pt-5 space-y-4 border-t border-slate-200">
-                  <div className="space-y-1">
-                    <span className="font-bold text-xs sm:text-sm text-slate-800 flex items-center gap-1.5">
-                      <Percent className="w-4 h-4 text-emerald-600" />
-                      تنظیمات مالیات بر ارزش افزوده و فاکتورهای رسمی
-                    </span>
-                    <p className="text-[11px] text-slate-500">
-                      پیکربندی نرخ درصد مالیات قانونی و نحوه اعمال آن در صدور فاکتورها به ویژه فاکتور رسمی دارایی.
-                    </p>
-                  </div>
+                  {formData.enableOfficialTemplate === false && (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <span>قالب «فاکتور رسمی مالیاتی دارایی» هم‌اکنون در بخش تنظیمات چاپ غیرفعال است.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSection('templates');
+                          setTemplatesSubTab('templates');
+                        }}
+                        className="text-[11px] font-black text-amber-950 underline cursor-pointer shrink-0"
+                      >
+                        فعال‌سازی در بخش قالب‌ها
+                      </button>
+                    </div>
+                  )}
 
                   {/* تنظیم اختصاصی فاکتور رسمی */}
                   <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 space-y-3">
@@ -2020,7 +3052,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           درصد مالیات بر ارزش افزوده در فاکتورهای رسمی:
                         </span>
                         <p className="text-[11px] text-emerald-800/80 mt-0.5">
-                          طبق قانون مالیات بر ارزش افزوده کشور، درصد اضافه شدن به هزینه فاکتور رسمی را تعیین کنید.
+                          نرخ قانونی که برای فاکتورهای قالب رسمی دارایی در نظر گرفته می‌شود.
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -2032,10 +3064,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             min="0"
                             max="100"
                             step="0.5"
-                            value={formData.officialTaxPercent ?? formData.taxPercent ?? 10}
+                            value={effectiveOfficialTax}
                             onChange={(e) => {
-                              const val = parseFloat(e.target.value) || 0;
-                              setFormData({ ...formData, officialTaxPercent: val });
+                              const parsed = parseFloat(e.target.value);
+                              const val = clampTaxPercent(Number.isNaN(parsed) ? 0 : parsed);
+                              setFormData((prev) => ({ ...prev, officialTaxPercent: val }));
                             }}
                             className="w-16 bg-transparent text-center font-black text-sm text-emerald-950 outline-none"
                           />
@@ -2044,13 +3077,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-emerald-200/70 flex items-center justify-between gap-3">
+                    <div className="pt-2.5 border-t border-emerald-200/70 flex items-center justify-between gap-3">
                       <div className="space-y-0.5">
                         <span className="font-bold text-xs text-emerald-950">
                           افزودن خودکار درصد ارزش افزوده به محض انتخاب تم فاکتور رسمی
                         </span>
                         <p className="text-[10.5px] text-emerald-800/70">
-                          با فعال بودن این گزینه، هر زمان کاربر یا صندوق‌دار قالب «رسمی دارایی» را انتخاب کند، درصد مالیات فوق فوراً به فاکتور افزوده می‌شود.
+                          با فعال بودن این گزینه، با انتخاب قالب «رسمی دارایی» درصد مالیات رسمی فوراً اعمال و در پیش‌نمایش چاپ لحاظ می‌شود.
                         </p>
                       </div>
                       <button
@@ -2058,12 +3091,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         id="btn-toggle-auto-apply-official-tax"
                         onClick={() => handleToggle('autoApplyOfficialTax')}
                         className={`w-11 h-6 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                          formData.autoApplyOfficialTax !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                          isAutoApplyOfficialTaxOn ? 'bg-emerald-600' : 'bg-slate-300'
                         }`}
                       >
                         <div
                           className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
-                            formData.autoApplyOfficialTax !== false ? '-translate-x-5' : 'translate-x-0'
+                            isAutoApplyOfficialTaxOn ? '-translate-x-5' : 'translate-x-0'
                           }`}
                         />
                       </button>
@@ -2074,10 +3107,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <div className="flex items-center justify-between gap-4 pt-1">
                     <div className="space-y-1">
                       <span className="font-bold text-xs sm:text-sm text-slate-800">
-                        محاسبه پیش‌فرض ارزش افزوده در تمامی فاکتورهای عادی (غیره رسمی)
+                        محاسبه پیش‌فرض ارزش افزوده در سایر فاکتورها (عادی، ساده، حرارتی)
                       </span>
                       <p className="text-[11px] text-slate-500">
-                        آیا مالیات بر ارزش افزوده به طور پیش‌فرض در فاکتورهای استاندارد، ساده و فیش فعال باشد؟
+                        در صورت فعال بودن، هنگام شروع فاکتور جدید غیررسمی تیک مالیات به صورت پیش‌فرض روشن است.
                       </p>
                     </div>
                     <button
@@ -2096,9 +3129,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
 
                   {formData.taxEnabled && (
-                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center gap-4 max-w-sm">
+                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-4 max-w-md">
                       <label className="text-xs font-bold text-slate-700 whitespace-nowrap">
-                        درصد مالیات فاکتورهای عادی:
+                        درصد پیش‌فرض مالیات فاکتورهای عادی:
                       </label>
                       <div className="flex items-center gap-1">
                         <input
@@ -2106,8 +3139,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           name="taxPercent"
                           min="0"
                           max="100"
-                          value={formData.taxPercent}
-                          onChange={handleInputChange}
+                          step="0.5"
+                          value={effectiveRegularTax}
+                          onChange={(e) => {
+                            const parsed = parseFloat(e.target.value);
+                            const val = clampTaxPercent(Number.isNaN(parsed) ? 0 : parsed);
+                            setFormData((prev) => ({ ...prev, taxPercent: val }));
+                          }}
                           className="w-20 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-center font-bold text-slate-800 outline-none focus:border-emerald-500"
                         />
                         <span className="text-xs text-slate-500 font-bold">٪</span>
@@ -2116,8 +3154,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   )}
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* 4. TEMPLATES & PRINT / PDF CUSTOMIZER (تنظیمات چاپ و خروجی PDF) */}
           {canAccessFullAdmin && activeSection === 'templates' && (
@@ -2281,27 +3319,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </div>
                     {formData.enableOfficialTemplate && (
                       <div className="mt-3 pt-2.5 border-t border-emerald-200/60 bg-emerald-50/50 rounded-lg p-2 text-[11px] space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-emerald-900">نرخ ارزش افزوده مصوب:</span>
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              min="0"
-                              max="100"
-                              step="0.5"
-                              value={formData.officialTaxPercent ?? formData.taxPercent ?? 10}
-                              onChange={(e) => {
-                                const val = parseFloat(e.target.value) || 0;
-                                setFormData({ ...formData, officialTaxPercent: val });
-                              }}
-                              className="w-14 bg-white border border-emerald-300 rounded px-1.5 py-0.5 text-center font-black text-xs text-emerald-950"
-                            />
-                            <span className="text-[10px] font-bold text-emerald-800">٪</span>
-                          </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-emerald-900">نرخ ارزش افزوده رسمی:</span>
+                          <span className="font-black text-xs text-emerald-950 bg-white border border-emerald-200 px-2 py-0.5 rounded">
+                            {toPersianDigits(clampTaxPercent(Number(formData.officialTaxPercent ?? formData.taxPercent ?? 10)))}٪
+                          </span>
                         </div>
-                        <div className="text-[10px] text-emerald-700 flex items-center gap-1">
-                          <Check className="w-3 h-3 shrink-0" />
-                          <span>با انتخاب تم رسمی، این درصد خودکار به فاکتور افزوده می‌شود.</span>
+                        <div className="text-[10px] text-emerald-800 flex items-center justify-between gap-2">
+                          <span>
+                            {formData.autoApplyOfficialTax !== false
+                              ? 'اعمال خودکار هنگام انتخاب قالب رسمی فعال است.'
+                              : 'افزودن خودکار غیرفعال (انتخاب دستی).'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setActiveSection('invoice')}
+                            className="font-black text-emerald-700 hover:text-emerald-900 underline cursor-pointer shrink-0"
+                          >
+                            ویرایش
+                          </button>
                         </div>
                       </div>
                     )}
@@ -2378,31 +3414,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                  {/* Method: POS */}
-                  <div
-                    onClick={() => handleToggle('enablePosPayment')}
-                    className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
-                      formData.enablePosPayment ? 'border-emerald-500 bg-emerald-50/20' : 'border-slate-200 bg-slate-50 opacity-60'
-                    }`}
-                  >
-                    <div>
-                      <span className="font-bold text-slate-800 block">دستگاه کارتخوان (POS)</span>
-                      <span className="text-[10px] text-slate-400">کارت بانکی</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={formData.enablePosPayment}
-                      readOnly
-                      className="w-4 h-4 text-emerald-600 rounded"
-                    />
-                  </div>
-
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
                   {/* Method: Cash */}
                   <div
-                    onClick={() => handleToggle('enableCashPayment')}
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        enableCashPayment: prev.enableCashPayment === false,
+                      }))
+                    }
                     className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
-                      formData.enableCashPayment ? 'border-emerald-500 bg-emerald-50/20' : 'border-slate-200 bg-slate-50 opacity-60'
+                      formData.enableCashPayment !== false
+                        ? 'border-emerald-500 bg-emerald-50/20'
+                        : 'border-slate-200 bg-slate-50 opacity-60'
                     }`}
                   >
                     <div>
@@ -2411,7 +3435,59 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </div>
                     <input
                       type="checkbox"
-                      checked={formData.enableCashPayment}
+                      checked={formData.enableCashPayment !== false}
+                      readOnly
+                      className="w-4 h-4 text-emerald-600 rounded"
+                    />
+                  </div>
+
+                  {/* Method: POS */}
+                  <div
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        enablePosPayment: prev.enablePosPayment === false,
+                      }))
+                    }
+                    className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
+                      formData.enablePosPayment !== false
+                        ? 'border-emerald-500 bg-emerald-50/20'
+                        : 'border-slate-200 bg-slate-50 opacity-60'
+                    }`}
+                  >
+                    <div>
+                      <span className="font-bold text-slate-800 block">دستگاه کارتخوان (POS)</span>
+                      <span className="text-[10px] text-slate-400">کارت بانکی</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={formData.enablePosPayment !== false}
+                      readOnly
+                      className="w-4 h-4 text-emerald-600 rounded"
+                    />
+                  </div>
+
+                  {/* Method: Cheque */}
+                  <div
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        enableChequePayment: prev.enableChequePayment === false,
+                      }))
+                    }
+                    className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
+                      formData.enableChequePayment !== false
+                        ? 'border-emerald-500 bg-emerald-50/20'
+                        : 'border-slate-200 bg-slate-50 opacity-60'
+                    }`}
+                  >
+                    <div>
+                      <span className="font-bold text-slate-800 block">چک بانکی / صیادی</span>
+                      <span className="text-[10px] text-slate-400">ثبت شماره چک و سررسید</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={formData.enableChequePayment !== false}
                       readOnly
                       className="w-4 h-4 text-emerald-600 rounded"
                     />
@@ -2419,9 +3495,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                   {/* Method: Transfer */}
                   <div
-                    onClick={() => handleToggle('enableTransferPayment')}
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        enableTransferPayment: prev.enableTransferPayment === false,
+                      }))
+                    }
                     className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
-                      formData.enableTransferPayment ? 'border-emerald-500 bg-emerald-50/20' : 'border-slate-200 bg-slate-50 opacity-60'
+                      formData.enableTransferPayment !== false
+                        ? 'border-emerald-500 bg-emerald-50/20'
+                        : 'border-slate-200 bg-slate-50 opacity-60'
                     }`}
                   >
                     <div>
@@ -2430,7 +3513,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </div>
                     <input
                       type="checkbox"
-                      checked={formData.enableTransferPayment}
+                      checked={formData.enableTransferPayment !== false}
                       readOnly
                       className="w-4 h-4 text-emerald-600 rounded"
                     />
@@ -2438,18 +3521,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                   {/* Method: Credit */}
                   <div
-                    onClick={() => handleToggle('enableCreditPayment')}
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        enableCreditPayment: prev.enableCreditPayment === false,
+                      }))
+                    }
                     className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
-                      formData.enableCreditPayment ? 'border-emerald-500 bg-emerald-50/20' : 'border-slate-200 bg-slate-50 opacity-60'
+                      formData.enableCreditPayment !== false
+                        ? 'border-emerald-500 bg-emerald-50/20'
+                        : 'border-slate-200 bg-slate-50 opacity-60'
                     }`}
                   >
                     <div>
                       <span className="font-bold text-slate-800 block">حساب دفتری / نسیه</span>
-                      <span className="text-[10px] text-slate-400">طلب و چک</span>
+                      <span className="text-[10px] text-slate-400">ثبت در حساب مشتری</span>
                     </div>
                     <input
                       type="checkbox"
-                      checked={formData.enableCreditPayment}
+                      checked={formData.enableCreditPayment !== false}
                       readOnly
                       className="w-4 h-4 text-emerald-600 rounded"
                     />
@@ -2818,154 +3908,384 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         )}
 
         {/* 5. STORE IDENTITY (مشخصات فروشگاه و برند) */}
-          {canAccessFullAdmin && activeSection === 'store' && (
-            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-6">
-              <div>
-                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                  <Building2 className="w-5 h-5 text-emerald-600" />
-                  مشخصات فروشگاه و اطلاعات سربرگ فاکتورها
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  این اطلاعات در بالای تمامی فاکتورهای چاپی رسمی و استاندارد درج می‌گردد.
-                </p>
-              </div>
+          {canAccessFullAdmin && activeSection === 'store' && (() => {
+            const effectiveLogo = formData.printLayout?.customLogoUrl || formData.logo || '';
+            const economicDigits = toEnglishDigits(formData.economicCode || '').replace(/\D/g, '');
+            const nationalDigits = toEnglishDigits(formData.nationalCode || '').replace(/\D/g, '');
+            const postalDigits = toEnglishDigits(formData.postalCode || '').replace(/\D/g, '');
+            const mobileDigits = toEnglishDigits(formData.mobile || '').replace(/\D/g, '');
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                {/* App Name */}
-                <div className="md:col-span-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                  <label className="block text-slate-700 font-bold mb-1">
-                    نام سامانه و عنوان برنامه در سربرگ
-                  </label>
-                  <input
-                    type="text"
-                    name="appName"
-                    value={formData.appName || ''}
-                    onChange={handleInputChange}
-                    placeholder="سیستم فاکتور و انبارداری"
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-slate-800 font-semibold outline-none focus:border-emerald-500"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1">
-                    عنوانی که در بالاترین نقطه نرم‌افزار در نوار ابزار اصلی نمایش می‌یابد.
-                  </p>
-                </div>
+            const officialReadinessChecks = [
+              {
+                label: 'نام فروشنده/فروشگاه',
+                ok: Boolean((formData.sellerName || formData.storeName || '').trim()),
+              },
+              {
+                label: 'شماره اقتصادی',
+                ok: Boolean(economicDigits.length >= 10),
+              },
+              {
+                label: 'شماره ثبت یا شناسه ملی',
+                ok: Boolean((formData.registrationNumber || '').trim() || nationalDigits.length >= 10),
+              },
+              {
+                label: 'شماره تماس',
+                ok: Boolean((formData.phone || formData.mobile || '').trim()),
+              },
+              {
+                label: 'نشانی قانونی',
+                ok: Boolean((formData.address || '').trim()),
+              },
+            ];
+            const completedOfficialCount = officialReadinessChecks.filter((c) => c.ok).length;
+            const allOfficialReady = completedOfficialCount === officialReadinessChecks.length;
 
-                {/* Store Name */}
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1.5">
-                    نام فروشگاه یا واحد تجاری <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="storeName"
-                    value={formData.storeName}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-semibold outline-none focus:bg-white focus:border-emerald-500"
-                  />
-                </div>
-
-                {/* Seller / Manager Name */}
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1.5">
-                    نام فروشنده یا مدیر مسئول
-                  </label>
-                  <input
-                    type="text"
-                    name="sellerName"
-                    value={formData.sellerName}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-semibold outline-none focus:bg-white focus:border-emerald-500"
-                  />
-                </div>
-
-                {/* Tagline */}
-                <div className="md:col-span-2">
-                  <label className="block text-slate-700 font-bold mb-1.5">
-                    شعار تبلیغاتی یا زمینه فعالیت
-                  </label>
-                  <input
-                    type="text"
-                    name="tagline"
-                    value={formData.tagline}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 outline-none focus:bg-white focus:border-emerald-500"
-                  />
-                </div>
-
-                {/* Phone */}
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1.5">
-                    شماره تلفن ثابت
-                  </label>
-                  <input
-                    type="text"
-                    name="phone"
-                    value={formData.phone}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-mono outline-none focus:bg-white focus:border-emerald-500 text-left"
-                    dir="ltr"
-                  />
-                </div>
-
-                {/* Mobile */}
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1.5">
-                    شماره تلفن همراه (جهت هماهنگی و واتساپ)
-                  </label>
-                  <input
-                    type="text"
-                    name="mobile"
-                    value={formData.mobile}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-mono outline-none focus:bg-white focus:border-emerald-500 text-left"
-                    dir="ltr"
-                  />
-                </div>
-
-                {/* بخش ویژه اطلاعات فروشنده رسمی (جهت فاکتورهای رسمی دارایی) */}
-                <div className="md:col-span-2 p-4 sm:p-5 bg-gradient-to-r from-emerald-50/90 to-teal-50/80 rounded-2xl border-2 border-emerald-300/80 shadow-xs space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-200 pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
-                        <Building2 className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h4 className="font-black text-slate-900 text-sm">
-                          اطلاعات فروشنده رسمی (جهت درج در بالای فاکتورهای رسمی)
-                        </h4>
-                        <p className="text-[11px] text-slate-600 font-medium mt-0.5">
-                          طبق الزامات قانون پایانه‌های فروشگاهی و سامانه مودیان، در بالای فاکتور رسمی نام، شماره اقتصادی، شماره ثبت، تلفن و آدرس فروشنده ثبت و نشان داده می‌شود.
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-[10px] bg-emerald-600 text-white font-extrabold px-2.5 py-1 rounded-lg self-start sm:self-auto shadow-2xs">
-                      الزامی برای فاکتور رسمی
-                    </span>
+            return (
+              <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-6">
+                {/* Header & Readiness Indicator */}
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                      <Building2 className="w-5 h-5 text-emerald-600" />
+                      مشخصات فروشگاه، هویت برند و اطلاعات فروشنده رسمی
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      تنظیم یکپارچه لوگو، نام تجاری، اطلاعات تماس و پرونده مالیاتی فروشنده برای سربرگ برنامه و تمام فاکتورها.
+                    </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
-                    {/* نام شخص حقیقی یا حقوقی (فروشنده رسمی) */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      id="store-official-readiness-badge"
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-xl border ${
+                        allOfficialReady
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {allOfficialReady ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                      )}
+                      <span>
+                        پرونده فاکتور رسمی: {toPersianDigits(completedOfficialCount)} از {toPersianDigits(officialReadinessChecks.length)} تکمیل
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      id="store-save-shortcut-btn"
+                      onClick={() => handleSave()}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>ذخیره مشخصات</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Section 1: Brand Identity & Logo */}
+                <div className="p-4 sm:p-5 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-black text-xs sm:text-sm text-slate-900 flex items-center gap-2">
+                      <ImageIcon className="w-4 h-4 text-emerald-600" />
+                      <span>۱. هویت بصری، برند و عنوان برنامه</span>
+                    </h4>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('templates')}
+                        className="text-[11px] font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                      >
+                        تنظیم سایز لوگو در چاپ ←
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('modules')}
+                        className="text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                      >
+                        تنظیم نشان سربرگ ←
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Logo Upload & Preview Row */}
+                  <div className="bg-white rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      {effectiveLogo ? (
+                        <img
+                          src={effectiveLogo}
+                          alt={formData.storeName || 'لوگوی فروشگاه'}
+                          className="w-14 h-14 rounded-xl object-contain bg-slate-50 border border-slate-200 p-1 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-14 h-14 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black text-lg shrink-0">
+                          {(formData.storeName || formData.appName || 'م').trim().charAt(0)}
+                        </div>
+                      )}
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-xs font-black text-slate-800">لوگوی رسمی فروشگاه و سربرگ فاکتور</p>
+                        <p className="text-[11px] text-slate-500">
+                          {effectiveLogo
+                            ? 'لوگو فعال است و در سربرگ فاکتورهای چاپی، PDF و نسخه آنلاین مشتری نمایش داده می‌شود.'
+                            : 'در صورت عدم بارگذاری، نشان حرف اول نام فروشگاه نمایش داده می‌شود (حداکثر ۲ مگابایت).'}
+                        </p>
+                        {storeLogoError && (
+                          <p className="text-[11px] font-bold text-rose-600 pt-0.5">{storeLogoError}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer shadow-2xs">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{effectiveLogo ? 'تغییر لوگو' : 'بارگذاری لوگو'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          id="store-logo-file-input"
+                          onChange={handleStoreLogoUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      {effectiveLogo && (
+                        <button
+                          type="button"
+                          id="store-logo-remove-btn"
+                          onClick={handleRemoveStoreLogo}
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Core Brand Fields */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                     <div>
-                      <label className="block text-slate-800 font-bold mb-1.5">
-                        ۱. نام فروشنده رسمی / نام شرکت <span className="text-rose-500">*</span>
+                      <label className="block text-slate-700 font-bold mb-1.5">
+                        نام فروشگاه یا واحد تجاری <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
-                        name="sellerName"
-                        value={formData.sellerName || ''}
+                        name="storeName"
+                        id="store-name-input"
+                        value={formData.storeName || ''}
                         onChange={handleInputChange}
-                        placeholder={formData.storeName || 'مثال: شرکت تجارت گستر ایرانیان'}
+                        placeholder="مثال: فروشگاه مافی"
                         className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-bold outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                       />
                     </div>
 
-                    {/* شماره اقتصادی */}
                     <div>
-                      <label className="block text-slate-800 font-bold mb-1.5">
-                        ۲. شماره اقتصادی (کد اقتصادی دارایی) <span className="text-rose-500">*</span>
+                      <label className="block text-slate-700 font-bold mb-1.5">
+                        نام نرم‌افزار در سربرگ و سایدبار
                       </label>
                       <input
                         type="text"
+                        name="appName"
+                        id="store-app-name-input"
+                        value={formData.appName || ''}
+                        onChange={handleInputChange}
+                        placeholder="مافی"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-semibold outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-700 font-bold mb-1.5">
+                        شعار تبلیغاتی یا زمینه فعالیت (زیرعنوان فاکتور)
+                      </label>
+                      <input
+                        type="text"
+                        name="tagline"
+                        id="store-tagline-input"
+                        value={formData.tagline || ''}
+                        onChange={handleInputChange}
+                        placeholder="مثال: توزیع‌کننده مستقیم کالا و تجهیزات"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-700 font-bold mb-1.5">
+                        واحد پولی پیش‌فرض سیستم
+                      </label>
+                      <select
+                        name="currency"
+                        id="store-currency-select"
+                        value={formData.currency || 'تومان'}
+                        onChange={handleInputChange}
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-bold outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                      >
+                        <option value="تومان">تومان (پیشنهادی)</option>
+                        <option value="ریال">ریال</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 2: Contact & Address (Single Unified Place — Zero Duplicate Fields) */}
+                <div className="p-4 sm:p-5 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-4">
+                  <h4 className="font-black text-xs sm:text-sm text-slate-900 flex items-center gap-2">
+                    <Phone className="w-4 h-4 text-blue-600" />
+                    <span>۲. اطلاعات تماس و نشانی قانونی فروشگاه</span>
+                  </h4>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block text-slate-700 font-bold mb-1.5">
+                        شماره تلفن ثابت فروشگاه <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        name="phone"
+                        id="store-phone-input"
+                        value={formData.phone || ''}
+                        onChange={handleInputChange}
+                        placeholder="مثال: ۰۲۱-۸۸۲۲۳۳۴۴"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-mono outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-left font-bold"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-slate-700 font-bold">
+                          شماره همراه / واتساپ
+                        </label>
+                        {mobileDigits.length > 0 && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              /^09\d{9}$/.test(mobileDigits)
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {/^09\d{9}$/.test(mobileDigits) ? 'معتبر' : `${toPersianDigits(mobileDigits.length)} رقم`}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        name="mobile"
+                        id="store-mobile-input"
+                        value={formData.mobile || ''}
+                        onChange={handleInputChange}
+                        placeholder="مثال: ۰۹۱۲۳۴۵۶۷۸۹"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-mono outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-left font-bold"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-slate-700 font-bold">
+                          کد پستی ۱۰ رقمی اقامتگاه
+                        </label>
+                        {postalDigits.length > 0 && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              postalDigits.length === 10
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {toPersianDigits(postalDigits.length)}/۱۰ رقم
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        name="postalCode"
+                        id="store-postal-code-input"
+                        value={formData.postalCode || ''}
+                        onChange={handleInputChange}
+                        placeholder="مثال: ۱۴۱۵۸۳۳۶۵۴"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-mono outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-left font-bold"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div className="md:col-span-3">
+                      <label className="block text-slate-700 font-bold mb-1.5 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-slate-500" />
+                        <span>نشانی دقیق فروشگاه / اقامتگاه قانونی (جهت درج در فاکتور)</span>
+                        <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        name="address"
+                        id="store-address-input"
+                        value={formData.address || ''}
+                        onChange={handleInputChange}
+                        placeholder="مثال: تهران، میدان ونک، خیابان ملاصدرا، پلاک ۱۲، واحد ۴"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-medium outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 3: Official Seller Tax & Legal Details */}
+                <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-50/90 to-teal-50/70 rounded-2xl border-2 border-emerald-300/80 shadow-xs space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-200 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                        <Building2 className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="font-black text-slate-900 text-sm">
+                          ۳. پرونده فروشنده رسمی (ویژه فاکتور رسمی دارایی و سامانه مودیان)
+                        </h4>
+                        <p className="text-[11px] text-slate-600 font-medium mt-0.5">
+                          در فاکتورهای رسمی، این مشخصات به همراه تلفن و آدرس بخش بالا در کادر «مشخصات فروشنده» درج می‌شود.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[10px] bg-emerald-600 text-white font-extrabold px-2.5 py-1 rounded-lg self-start sm:self-auto shadow-2xs shrink-0">
+                      مختص فاکتور رسمی
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
+                    <div>
+                      <label className="block text-slate-800 font-bold mb-1.5">
+                        نام فروشنده رسمی / شرکت <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        name="sellerName"
+                        id="store-seller-name-input"
+                        value={formData.sellerName || ''}
+                        onChange={handleInputChange}
+                        placeholder={formData.storeName || 'مثال: شرکت تجارت گستر'}
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-bold outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-slate-800 font-bold">
+                          شماره اقتصادی <span className="text-rose-500">*</span>
+                        </label>
+                        {economicDigits.length > 0 && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              economicDigits.length === 12 || economicDigits.length === 14
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {toPersianDigits(economicDigits.length)} رقم
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
                         name="economicCode"
+                        id="store-economic-code-input"
                         value={formData.economicCode || ''}
                         onChange={handleInputChange}
                         placeholder="مثال: ۴۱۱۴۸۷۹۵۴۳۲۱"
@@ -2974,14 +4294,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       />
                     </div>
 
-                    {/* شماره ثبت / پروانه کسب */}
                     <div>
                       <label className="block text-slate-800 font-bold mb-1.5">
-                        ۳. شماره ثبت شرکت یا پروانه کسب <span className="text-rose-500">*</span>
+                        شماره ثبت / پروانه کسب <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
                         name="registrationNumber"
+                        id="store-registration-input"
                         value={formData.registrationNumber || ''}
                         onChange={handleInputChange}
                         placeholder="مثال: ۵۴۳۲۱۰"
@@ -2990,30 +4310,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       />
                     </div>
 
-                    {/* شماره تلفن رسمی */}
                     <div>
-                      <label className="block text-slate-800 font-bold mb-1.5">
-                        ۴. شماره تلفن رسمی فروشنده <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        name="phone"
-                        value={formData.phone || ''}
-                        onChange={handleInputChange}
-                        placeholder={formData.mobile || 'مثال: ۰۲۱۸۸۸۸۸۸۸۸'}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-mono outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-left font-bold"
-                        dir="ltr"
-                      />
-                    </div>
-
-                    {/* شناسه ملی / کد ملی */}
-                    <div>
-                      <label className="block text-slate-800 font-bold mb-1.5">
-                        شناسه ملی (شرکت‌ها) / کد ملی <span className="text-rose-500">*</span>
-                      </label>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-slate-800 font-bold">
+                          شناسه ملی / کد ملی <span className="text-rose-500">*</span>
+                        </label>
+                        {nationalDigits.length > 0 && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              nationalDigits.length === 10 || nationalDigits.length === 11
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {toPersianDigits(nationalDigits.length)} رقم
+                          </span>
+                        )}
+                      </div>
                       <input
                         type="text"
                         name="nationalCode"
+                        id="store-national-code-input"
                         value={formData.nationalCode || ''}
                         onChange={handleInputChange}
                         placeholder="مثال: ۱۰۱۰۹۸۷۶۵۴۳"
@@ -3021,51 +4338,48 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         dir="ltr"
                       />
                     </div>
-
-                    {/* کد پستی */}
-                    <div>
-                      <label className="block text-slate-800 font-bold mb-1.5">
-                        کد پستی ۱۰ رقمی اقامتگاه قانونی
-                      </label>
-                      <input
-                        type="text"
-                        name="postalCode"
-                        value={formData.postalCode || ''}
-                        onChange={handleInputChange}
-                        placeholder="مثال: ۱۴۷۸۹۶۵۴۳۲"
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-mono outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-left font-bold"
-                        dir="ltr"
-                      />
-                    </div>
-
-                    {/* نشانی و آدرس دقیق رسمی فروشنده */}
-                    <div className="sm:col-span-2 lg:col-span-3">
-                      <label className="block text-slate-800 font-bold mb-1.5">
-                        ۵. نشانی و آدرس دقیق فروشنده رسمی (جهت درج در بالای فاکتور) <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        name="address"
-                        value={formData.address || ''}
-                        onChange={handleInputChange}
-                        placeholder="مثال: تهران، میدان ونک، خیابان ملاصدرا، پلاک ۱۲، واحد ۴"
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-medium outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-                      />
-                    </div>
                   </div>
 
-                  {/* پیش‌نمایش زنده سربرگ فروشنده در بالای فاکتور رسمی */}
-                  <div className="bg-white/80 rounded-xl border border-emerald-200/90 p-3 text-[11px] space-y-1.5">
-                    <div className="flex items-center justify-between text-emerald-900 font-bold border-b border-emerald-100 pb-1.5">
-                      <span className="flex items-center gap-1.5">
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>پیش‌نمایش مشخصات فروشنده در بالای فاکتورهای رسمی دارایی:</span>
-                      </span>
-                      <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-mono">
-                        نمایش در سربرگ
+                  {/* Missing fields hint when incomplete */}
+                  {!allOfficialReady && (
+                    <div className="bg-amber-50/90 border border-amber-200 rounded-xl px-3 py-2 text-[11px] text-amber-900 flex flex-wrap items-center gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span className="font-bold">موارد ناقص برای فاکتور رسمی:</span>
+                      <span>
+                        {officialReadinessChecks
+                          .filter((c) => !c.ok)
+                          .map((c) => c.label)
+                          .join('، ')}
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-slate-700 pt-1">
+                  )}
+
+                  {/* Live Official Invoice Seller Header Preview */}
+                  <div className="bg-white/90 rounded-xl border border-emerald-200 p-3.5 text-[11px] space-y-2">
+                    <div className="flex items-center justify-between text-emerald-900 font-bold border-b border-emerald-100 pb-2">
+                      <div className="flex items-center gap-2">
+                        {effectiveLogo && (
+                          <img
+                            src={effectiveLogo}
+                            alt="لوگو"
+                            className="w-6 h-6 rounded object-contain border border-slate-200 bg-white"
+                          />
+                        )}
+                        <span className="font-black text-slate-900">
+                          {formData.storeName || 'فروشگاه شما'}
+                        </span>
+                        {formData.tagline && (
+                          <span className="text-[10px] text-slate-500 font-normal hidden sm:inline">
+                            — {formData.tagline}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold shrink-0">
+                        پیش‌نمایش سربرگ فروشنده
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-slate-700">
                       <div>
                         <span className="text-slate-400 block text-[10px]">نام فروشنده:</span>
                         <strong className="text-slate-900 font-black truncate block">
@@ -3079,18 +4393,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </strong>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-[10px]">شماره ثبت / مجوز:</span>
+                        <span className="text-slate-400 block text-[10px]">شماره ثبت / شناسه:</span>
                         <strong className="font-mono text-slate-900 font-bold block" dir="ltr">
-                          {formData.registrationNumber ? toPersianDigits(formData.registrationNumber) : (formData.nationalCode ? toPersianDigits(formData.nationalCode) : '---')}
+                          {formData.registrationNumber
+                            ? toPersianDigits(formData.registrationNumber)
+                            : formData.nationalCode
+                            ? toPersianDigits(formData.nationalCode)
+                            : '---'}
                         </strong>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-[10px]">شماره تلفن:</span>
+                        <span className="text-slate-400 block text-[10px]">تلفن تماس:</span>
                         <strong className="font-mono text-slate-900 font-bold block" dir="ltr">
-                          {(formData.phone || formData.mobile) ? toPersianDigits(formData.phone || formData.mobile) : '---'}
+                          {formData.phone || formData.mobile
+                            ? toPersianDigits(formData.phone || formData.mobile)
+                            : '---'}
                         </strong>
                       </div>
-                      <div className="col-span-2 sm:col-span-4 text-[10px] text-slate-600 border-t border-slate-100 pt-1 flex flex-wrap justify-between gap-1">
+                      <div className="col-span-2 sm:col-span-4 text-[10px] text-slate-600 border-t border-slate-100 pt-1.5 flex flex-wrap justify-between gap-2">
                         <span>
                           <strong className="text-slate-500">آدرس: </strong>
                           {formData.address || 'نشانی ثبت نشده'}
@@ -3106,67 +4426,63 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
                 </div>
 
-                {/* Address */}
-                <div className="md:col-span-2">
-                  <label className="block text-slate-700 font-bold mb-1.5">
-                    نشانی دقیق فروشگاه یا انبار
-                  </label>
-                  <input
-                    type="text"
-                    name="address"
-                    value={formData.address}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 outline-none focus:bg-white focus:border-emerald-500"
-                  />
-                </div>
+                {/* Section 4: Default Invoice Footer Text */}
+                <div className="p-4 sm:p-5 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-slate-900 font-black">
+                      ۴. متن پانویس پیش‌فرض فاکتورها (شرایط گارانتی، شماره کارت یا پیام تشکر)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        {
+                          label: 'پیام تشکر',
+                          text: 'از خرید و حسن اعتماد شما صمیمانه سپاسگزاریم.',
+                        },
+                        {
+                          label: 'مهلت تست ۲۴ ساعته',
+                          text: 'کالاهای دارای گارانتی تا ۲۴ ساعت پس از تحویل دارای مهلت تست سلامت می‌باشند.',
+                        },
+                        {
+                          label: 'شرط مرجوعی با فاکتور',
+                          text: 'ارائه اصل فاکتور هنگام مراجعه برای خدمات پس از فروش یا مرجوعی الزامی است.',
+                        },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              invoiceFooterText: preset.text,
+                              printLayout: prev.printLayout
+                                ? { ...prev.printLayout, customFooterNotes: preset.text }
+                                : prev.printLayout,
+                            }))
+                          }
+                          className="text-[10px] font-bold px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200 transition-colors cursor-pointer"
+                        >
+                          + {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-                {/* Currency */}
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1.5">
-                    واحد پولی سیستم
-                  </label>
-                  <select
-                    name="currency"
-                    value={formData.currency}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-bold outline-none focus:bg-white focus:border-emerald-500"
-                  >
-                    <option value="تومان">تومان (پیش‌نهادی)</option>
-                    <option value="ریال">ریال</option>
-                  </select>
-                </div>
-
-                {/* Postal Code */}
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1.5">
-                    کد پستی ۱۰ رقمی
-                  </label>
-                  <input
-                    type="text"
-                    name="postalCode"
-                    value={formData.postalCode}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 font-mono outline-none focus:bg-white focus:border-emerald-500 text-left"
-                    dir="ltr"
-                  />
-                </div>
-
-                {/* Invoice Footer Text */}
-                <div className="md:col-span-2">
-                  <label className="block text-slate-700 font-bold mb-1.5">
-                    متن پانویس فاکتورها (شرایط گارانتی، شماره کارت یا پیام تشکر)
-                  </label>
                   <textarea
                     name="invoiceFooterText"
+                    id="store-footer-textarea"
                     rows={2}
-                    value={formData.invoiceFooterText}
+                    value={formData.invoiceFooterText || ''}
                     onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-slate-800 outline-none focus:bg-white focus:border-emerald-500 leading-relaxed"
+                    placeholder="از خرید و اعتماد شما سپاسگزاریم..."
+                    className="w-full bg-white border border-slate-300 rounded-xl p-3 text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 leading-relaxed"
                   />
+                  <p className="text-[10px] text-slate-500">
+                    این متن به‌صورت خودکار با تنظیمات پاورقی بخش «تنظیمات چاپ و خروجی PDF» همگام می‌شود.
+                  </p>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* TELEGRAM BOT SETTINGS (ارسال مستقیم فایل PDF به تلگرام) */}
           {canAccessFullAdmin && activeSection === 'telegram' && (
@@ -5354,6 +6670,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           onReloadData();
         }}
       />
+
+      {/* Sticky Floating Unsaved Settings Bar */}
+      {canAccessFullAdmin && hasUnsavedChanges && (
+        <div
+          id="admin-unsaved-floating-bar"
+          className="no-print fixed bottom-20 sm:bottom-5 left-4 right-4 sm:left-8 sm:right-auto sm:min-w-[430px] z-40 bg-slate-900 text-white rounded-2xl px-4 py-3 shadow-2xl border border-amber-400/50 flex flex-wrap items-center justify-between gap-3 animate-in slide-in-from-bottom-3 duration-200"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-white">تغییرات ذخیره نشده دارید</div>
+              <div className="text-[10px] text-slate-300 truncate">برای اعمال تغییرات در کل سیستم، دکمه ذخیره را بزنید.</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDiscardChanges}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>بازگردانی</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSave()}
+              className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold flex items-center gap-1.5 shadow-md shadow-emerald-950/30 transition-colors cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>ذخیره تغییرات</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

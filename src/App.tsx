@@ -203,6 +203,17 @@ export default function App() {
     }
   }, [activeTab]);
 
+  // Redirect away cleanly if an active module/tab becomes disabled or unpermitted
+  useEffect(() => {
+    if (!currentUser) return;
+    if (!isTabPermitted(activeTab, currentUser, settings)) {
+      const fallback = getDefaultTabForUser(currentUser, settings);
+      if (fallback !== activeTab) {
+        setActiveTab(fallback);
+      }
+    }
+  }, [activeTab, currentUser, settings]);
+
   useEffect(() => {
     if (inventorySubTab) {
       localStorage.setItem('sepehr_inventory_subtab', inventorySubTab);
@@ -337,7 +348,7 @@ export default function App() {
     const today = getCurrentJalaliDate();
 
     // 2. If auto-deduct is enabled and NOT a proforma, decrement inventory stock and record movements
-    if (settings.autoDeductStock && !newInvoice.isProforma) {
+    if (settings.autoDeductStock !== false && !newInvoice.isProforma) {
       newInvoice.items.forEach((item) => {
         const prodIndex = currentProducts.findIndex((p) => p.id === item.productId);
         if (prodIndex !== -1) {
@@ -350,15 +361,17 @@ export default function App() {
             updatedVariants = updatedVariants.map((v) => {
               if (v.id === item.variantId) {
                 variantLabel = ` (${v.name})`;
-                return { ...v, stock: Math.max(0, (Number(v.stock) || 0) - item.quantity) };
+                const rawVarStock = (Number(v.stock) || 0) - item.quantity;
+                return { ...v, stock: settings.allowNegativeStock ? rawVarStock : Math.max(0, rawVarStock) };
               }
               return v;
             });
           }
 
+          const rawProdStock = (Number(prod.stock) || 0) - item.quantity;
           const newStock = hasVariants && updatedVariants && updatedVariants.length > 0
             ? updatedVariants.reduce((s, v) => s + (Number(v.stock) || 0), 0)
-            : Math.max(0, (Number(prod.stock) || 0) - item.quantity);
+            : (settings.allowNegativeStock ? rawProdStock : Math.max(0, rawProdStock));
 
           currentProducts[prodIndex] = {
             ...prod,
@@ -391,8 +404,8 @@ export default function App() {
     // Atomic transaction save (invoices + products + movements + exitSlipLogs in ONE unified payload)
     StorageService.saveInvoiceTransaction({
       invoices: updatedInvoices,
-      products: settings.autoDeductStock && !newInvoice.isProforma ? currentProducts : undefined,
-      movements: settings.autoDeductStock && !newInvoice.isProforma && newMovements.length > 0 ? updatedMovements : undefined,
+      products: settings.autoDeductStock !== false && !newInvoice.isProforma ? currentProducts : undefined,
+      movements: settings.autoDeductStock !== false && !newInvoice.isProforma && newMovements.length > 0 ? updatedMovements : undefined,
     });
 
     const hasGoods = hasPhysicalGoods(newInvoice, currentProducts);
@@ -495,7 +508,7 @@ export default function App() {
     const today = getCurrentJalaliDate();
 
     // If auto-deduct stock is enabled, adjust inventory stock based on quantity changes
-    if (settings.autoDeductStock) {
+    if (settings.autoDeductStock !== false) {
       let currentProducts = [...products];
       const newMovements: StockMovement[] = [];
 
@@ -521,7 +534,8 @@ export default function App() {
             const prodIndex = currentProducts.findIndex((p) => p.id === prodId);
             if (prodIndex !== -1) {
               const prod = currentProducts[prodIndex];
-              const newStock = Math.max(0, prod.stock - diff);
+              const rawStock = (Number(prod.stock) || 0) - diff;
+              const newStock = settings.allowNegativeStock ? rawStock : Math.max(0, rawStock);
               currentProducts[prodIndex] = {
                 ...prod,
                 stock: newStock,
@@ -552,7 +566,8 @@ export default function App() {
           const prodIndex = currentProducts.findIndex((p) => p.id === item.productId);
           if (prodIndex !== -1) {
             const prod = currentProducts[prodIndex];
-            const newStock = Math.max(0, prod.stock - item.quantity);
+            const rawStock = (Number(prod.stock) || 0) - item.quantity;
+            const newStock = settings.allowNegativeStock ? rawStock : Math.max(0, rawStock);
             currentProducts[prodIndex] = {
               ...prod,
               stock: newStock,
@@ -683,7 +698,7 @@ export default function App() {
         : StorageService.getNextInvoiceNumber(false));
 
     // Check stock warning if negative stock not allowed
-    if (settings.autoDeductStock && settings.allowNegativeStock === false) {
+    if (settings.autoDeductStock !== false && settings.allowNegativeStock === false) {
       const shortages: string[] = [];
       proformaInvoice.items.forEach((item) => {
         const prod = products.find((p) => p.id === item.productId);
@@ -703,12 +718,13 @@ export default function App() {
     let currentProducts = [...products];
     const newMovements: StockMovement[] = [];
 
-    if (settings.autoDeductStock) {
+    if (settings.autoDeductStock !== false) {
       proformaInvoice.items.forEach((item) => {
         const prodIndex = currentProducts.findIndex((p) => p.id === item.productId);
         if (prodIndex !== -1) {
           const prod = currentProducts[prodIndex];
-          const newStock = Math.max(0, prod.stock - item.quantity);
+          const rawStock = (Number(prod.stock) || 0) - item.quantity;
+          const newStock = settings.allowNegativeStock ? rawStock : Math.max(0, rawStock);
 
           currentProducts[prodIndex] = {
             ...prod,
@@ -2227,9 +2243,31 @@ export default function App() {
 
     const changedSections: string[] = [];
     if (settings.storeName !== effectiveSettings.storeName) changedSections.push('نام فروشگاه');
-    if (settings.autoDeductStock !== effectiveSettings.autoDeductStock) changedSections.push(`کسر خودکار انبار (${effectiveSettings.autoDeductStock ? 'فعال' : 'غیرفعال'})`);
+    if ((settings.autoDeductStock !== false) !== (effectiveSettings.autoDeductStock !== false)) {
+      changedSections.push(`کسر خودکار انبار (${effectiveSettings.autoDeductStock !== false ? 'فعال' : 'غیرفعال'})`);
+    }
+    if (Boolean(settings.allowNegativeStock) !== Boolean(effectiveSettings.allowNegativeStock)) {
+      changedSections.push(`مجوز موجودی منفی (${effectiveSettings.allowNegativeStock ? 'فعال' : 'غیرفعال'})`);
+    }
     if (settings.taxPercent !== effectiveSettings.taxPercent || settings.taxEnabled !== effectiveSettings.taxEnabled) {
-      changedSections.push(`تنظیمات مالیات (${effectiveSettings.taxEnabled ? `${effectiveSettings.taxPercent}٪` : 'غیرفعال'})`);
+      changedSections.push(`مالیات عادی (${effectiveSettings.taxEnabled ? `${effectiveSettings.taxPercent}٪` : 'غیرفعال'})`);
+    }
+    if (
+      settings.officialTaxPercent !== effectiveSettings.officialTaxPercent ||
+      (settings.autoApplyOfficialTax !== false) !== (effectiveSettings.autoApplyOfficialTax !== false)
+    ) {
+      changedSections.push(`مالیات فاکتور رسمی (${effectiveSettings.officialTaxPercent ?? 10}٪)`);
+    }
+    if (Boolean(settings.autoPrintAfterSave) !== Boolean(effectiveSettings.autoPrintAfterSave)) {
+      changedSections.push(`چاپ خودکار (${effectiveSettings.autoPrintAfterSave ? 'فعال' : 'غیرفعال'})`);
+    }
+    if (
+      (settings.enableItemDiscount !== false) !== (effectiveSettings.enableItemDiscount !== false) ||
+      (settings.enableInvoiceDiscount !== false) !== (effectiveSettings.enableInvoiceDiscount !== false) ||
+      (settings.enableDueDate !== false) !== (effectiveSettings.enableDueDate !== false) ||
+      (settings.enableInvoiceNotes !== false) !== (effectiveSettings.enableInvoiceNotes !== false)
+    ) {
+      changedSections.push('فیلدهای فرم فاکتور');
     }
     if (settings.telegramBotToken !== effectiveSettings.telegramBotToken || settings.telegramChatId !== effectiveSettings.telegramChatId) {
       changedSections.push('تنظیمات ربات تلگرام');
@@ -2250,9 +2288,13 @@ export default function App() {
       entityType: 'settings',
       entityLabel: effectiveSettings.storeName || 'تنظیمات کلی',
       metadata: {
-        autoDeductStock: Boolean(effectiveSettings.autoDeductStock),
+        autoDeductStock: effectiveSettings.autoDeductStock !== false,
+        allowNegativeStock: Boolean(effectiveSettings.allowNegativeStock),
         taxEnabled: Boolean(effectiveSettings.taxEnabled),
         taxPercent: Number(effectiveSettings.taxPercent || 0),
+        officialTaxPercent: Number(effectiveSettings.officialTaxPercent ?? effectiveSettings.taxPercent ?? 10),
+        autoApplyOfficialTax: effectiveSettings.autoApplyOfficialTax !== false,
+        autoPrintAfterSave: Boolean(effectiveSettings.autoPrintAfterSave),
         warehousesCount: Array.isArray(effectiveSettings.warehouses) ? effectiveSettings.warehouses.length : 0,
       },
     });
@@ -2398,7 +2440,10 @@ export default function App() {
             currentUser={currentUser}
             onNavigate={(tab) => {
               if (tab === 'direct-transfers') {
-                if (isTabPermitted('inventory', currentUser, settings)) {
+                if (
+                  settings?.enableDirectTransfers !== false &&
+                  isTabPermitted('inventory', currentUser, settings)
+                ) {
                   setInventorySubTab('direct-transfers');
                   setActiveTab('inventory');
                 }
@@ -2466,7 +2511,11 @@ export default function App() {
               }
             }}
             onConvertProforma={handleConvertProforma}
-            onOpenShareLinkModal={isReadOnlyUser(currentUser) ? undefined : (inv) => setAppShareLinkInvoice(inv)}
+            onOpenShareLinkModal={
+              isReadOnlyUser(currentUser) || settings?.webInvoiceEnabled === false
+                ? undefined
+                : (inv) => setAppShareLinkInvoice(inv)
+            }
             onBatchUpdatePaymentStatus={handleBatchUpdatePaymentStatus}
           />
         )}
@@ -2648,7 +2697,7 @@ export default function App() {
         />
       )}
 
-      {/* Settings & Backup Modal */}
+      {/* Settings & Quick Branding Modal */}
       {isSettingsOpen && (currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin) && (
         <SettingsModal
           settings={settings}
@@ -2656,6 +2705,16 @@ export default function App() {
           onClose={() => setIsSettingsOpen(false)}
           onSaveSettings={handleSaveSettings}
           onReloadData={() => loadData(true)}
+          onNavigateToAdminSection={(section) => {
+            try {
+              localStorage.setItem('sepehr_admin_active_section', section);
+            } catch {}
+            setActiveTab('admin');
+            window.dispatchEvent(
+              new CustomEvent('sepehr-admin-navigate-section', { detail: section })
+            );
+            setIsSettingsOpen(false);
+          }}
         />
       )}
 
@@ -2710,7 +2769,10 @@ export default function App() {
           }
         }}
         onOpenDirectTransfers={() => {
-          if (isTabPermitted('inventory', currentUser, settings)) {
+          if (
+            settings?.enableDirectTransfers !== false &&
+            isTabPermitted('inventory', currentUser, settings)
+          ) {
             setInventorySubTab('direct-transfers');
             setActiveTab('inventory');
           }

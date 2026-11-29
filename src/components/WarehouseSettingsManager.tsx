@@ -1,6 +1,6 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { StoreSettings, WarehouseInfo, Product, StockMovement, SavedVehicle } from '../types';
-import { toPersianDigits } from '../utils/jalali';
+import { toPersianDigits, toEnglishDigits } from '../utils/jalali';
 import { StorageService } from '../utils/storage';
 import { confirmAction } from '../utils/confirmDialog';
 import {
@@ -36,6 +36,27 @@ interface WarehouseSettingsManagerProps {
   onSaveSettings: (newSettings: StoreSettings) => void;
   onNavigateToTab?: (tab: string) => void;
 }
+
+const normalizeWarehouseKey = (val?: string) =>
+  toEnglishDigits(String(val || ''))
+    .replace(/[يیى]/g, 'ی')
+    .replace(/[كک]/g, 'ک')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+const generateNextWarehouseCode = (list: WarehouseInfo[]): string => {
+  let maxNum = 0;
+  for (const w of list) {
+    const match = toEnglishDigits(w.code || '').match(/(\d+)/);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (!Number.isNaN(n) && n > maxNum) maxNum = n;
+    }
+  }
+  const nextNum = Math.max(list.length + 1, maxNum + 1);
+  return `WH-${String(nextNum).padStart(2, '0')}`;
+};
 
 export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> = ({
   settings,
@@ -132,21 +153,51 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
 
   // Form dirty flag to prevent background sync from wiping in-progress changes
   const isFormDirty = React.useRef(false);
+  const [hasPendingChanges, setHasPendingChanges] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [modalError, setModalError] = useState('');
 
   // Notification / Feedback message
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const showNotification = (text: string, type: 'success' | 'error' = 'success') => {
+  const showNotification = useCallback((text: string, type: 'success' | 'error' = 'success') => {
     setNotification({ type, text });
     setTimeout(() => {
       setNotification(null);
-    }, 3000);
-  };
+    }, 3200);
+  }, []);
+
+  // Build full settings payload preserving all active edits
+  const buildMergedSettings = useCallback(
+    (overrideWarehouses?: WarehouseInfo[], overrideDefaultId?: string): StoreSettings => {
+      const targetWarehouses = overrideWarehouses || warehouseList;
+      const targetDefaultId = overrideDefaultId || defaultWarehouseId;
+      const normalizedWarehouses = targetWarehouses.map((w) => ({
+        ...w,
+        isDefault: w.id === targetDefaultId,
+      }));
+      return {
+        ...settings,
+        warehouses: normalizedWarehouses,
+        defaultWarehouseId: targetDefaultId,
+        originWarehouseName: originWarehouseFormData.originWarehouseName.trim(),
+        originWarehouseCode: originWarehouseFormData.originWarehouseCode.trim(),
+        originWarehouseAddress: originWarehouseFormData.originWarehouseAddress.trim(),
+        originWarehousePhone: originWarehouseFormData.originWarehousePhone.trim(),
+        originWarehouseManager: originWarehouseFormData.originWarehouseManager.trim(),
+        enableInventory: inventoryRules.enableInventory,
+        autoDeductStock: inventoryRules.autoDeductStock,
+        allowNegativeStock: inventoryRules.allowNegativeStock,
+        showLowStockAlerts: inventoryRules.showLowStockAlerts,
+      };
+    },
+    [warehouseList, defaultWarehouseId, settings, originWarehouseFormData, inventoryRules]
+  );
 
   // Helper to update origin warehouse form with dirty flag
   const updateOriginField = (field: keyof typeof originWarehouseFormData, val: string) => {
     isFormDirty.current = true;
+    setHasPendingChanges(true);
     setOriginWarehouseFormData((prev) => ({
       ...prev,
       [field]: val,
@@ -156,10 +207,34 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
   // Helper to toggle inventory rules with dirty flag
   const toggleRule = (field: keyof typeof inventoryRules) => {
     isFormDirty.current = true;
+    setHasPendingChanges(true);
     setInventoryRules((prev) => ({
       ...prev,
       [field]: !prev[field],
     }));
+  };
+
+  const handleDiscardChanges = () => {
+    isFormDirty.current = false;
+    setHasPendingChanges(false);
+    setWarehouseList(initialWarehouses);
+    setDefaultWarehouseId(
+      settings.defaultWarehouseId || initialWarehouses.find((w) => w.isDefault)?.id || 'wh-1'
+    );
+    setOriginWarehouseFormData({
+      originWarehouseName: settings.originWarehouseName || 'انبار مرکزی سپهر',
+      originWarehouseCode: settings.originWarehouseCode || 'WH-01',
+      originWarehouseAddress: settings.originWarehouseAddress || '',
+      originWarehousePhone: settings.originWarehousePhone || '',
+      originWarehouseManager: settings.originWarehouseManager || '',
+    });
+    setInventoryRules({
+      enableInventory: settings.enableInventory ?? true,
+      autoDeductStock: settings.autoDeductStock ?? true,
+      allowNegativeStock: settings.allowNegativeStock ?? false,
+      showLowStockAlerts: settings.showLowStockAlerts ?? true,
+    });
+    showNotification('تغییرات ذخیره‌نشده به آخرین وضعیت ذخیره‌شده بازگردانده شد.');
   };
 
   // Keep state synchronized if settings prop changes externally, unless user is currently editing
@@ -188,6 +263,20 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
     });
   }, [settings, isModalOpen]);
 
+  // Close modals on Escape key
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (warehouseToDelete) setWarehouseToDelete(null);
+        else if (isModalOpen) setIsModalOpen(false);
+      }
+    };
+    if (isModalOpen || warehouseToDelete) {
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }
+  }, [isModalOpen, warehouseToDelete]);
+
   // Handle Set Default Warehouse
   const handleSetDefault = (id: string) => {
     setDefaultWarehouseId(id);
@@ -202,12 +291,12 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
       showNotification(`انبار «${targetWh.name}» به عنوان انبار پیش‌فرض سامانه تعیین شد.`);
     }
 
-    // Persist default warehouse immediately
-    const updatedSettings: StoreSettings = {
-      ...settings,
-      warehouses: updated,
-      defaultWarehouseId: id,
-    };
+    const updatedSettings = buildMergedSettings(updated, id);
+    if (!updatedSettings.originWarehouseName) {
+      updatedSettings.originWarehouseName = settings.originWarehouseName || targetWh?.name || 'انبار مرکزی';
+    }
+    isFormDirty.current = false;
+    setHasPendingChanges(false);
     onSaveSettings(updatedSettings);
     StorageService.saveSettings(updatedSettings);
   };
@@ -215,9 +304,10 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
   // Open modal to add new warehouse
   const handleOpenAddModal = () => {
     setEditingWarehouseId(null);
+    setModalError('');
     setModalFormData({
       name: '',
-      code: `WH-0${warehouseList.length + 1}`,
+      code: generateNextWarehouseCode(warehouseList),
       address: '',
       phone: '',
       managerName: '',
@@ -229,6 +319,7 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
   // Open modal to edit existing warehouse
   const handleOpenEditModal = (wh: WarehouseInfo) => {
     setEditingWarehouseId(wh.id);
+    setModalError('');
     setModalFormData({
       name: wh.name,
       code: wh.code || '',
@@ -244,22 +335,46 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
   const handleSaveModal = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = modalFormData.name.trim();
+    const trimmedCode = (modalFormData.code || '').trim();
     if (!trimmedName) {
-      showNotification('لطفاً نام انبار را وارد نمایید.', 'error');
+      setModalError('لطفاً نام انبار را وارد نمایید.');
       return;
     }
 
+    const nameKey = normalizeWarehouseKey(trimmedName);
+    const duplicateName = warehouseList.find(
+      (w) => w.id !== editingWarehouseId && normalizeWarehouseKey(w.name) === nameKey
+    );
+    if (duplicateName) {
+      setModalError(`انبار دیگری با نام «${duplicateName.name}» قبلاً تعریف شده است.`);
+      return;
+    }
+
+    if (trimmedCode) {
+      const codeKey = normalizeWarehouseKey(trimmedCode);
+      const duplicateCode = warehouseList.find(
+        (w) => w.id !== editingWarehouseId && w.code && normalizeWarehouseKey(w.code) === codeKey
+      );
+      if (duplicateCode) {
+        setModalError(`کد انبار «${trimmedCode}» قبلاً برای انبار «${duplicateCode.name}» ثبت شده است.`);
+        return;
+      }
+    }
+
+    setModalError('');
     let updatedList: WarehouseInfo[];
     let targetDefaultId = defaultWarehouseId;
+    let syncedOrigin = originWarehouseFormData;
 
     if (editingWarehouseId) {
+      const prevWh = warehouseList.find((item) => item.id === editingWarehouseId);
       // Edit existing
       updatedList = warehouseList.map((item) => {
         if (item.id === editingWarehouseId) {
           return {
             ...item,
             name: trimmedName,
-            code: modalFormData.code?.trim() || '',
+            code: trimmedCode,
             address: modalFormData.address?.trim() || '',
             phone: modalFormData.phone?.trim() || '',
             managerName: modalFormData.managerName?.trim() || '',
@@ -267,6 +382,21 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
         }
         return item;
       });
+
+      // Keep origin warehouse synced if it was referencing this edited warehouse
+      if (
+        prevWh &&
+        normalizeWarehouseKey(originWarehouseFormData.originWarehouseName) === normalizeWarehouseKey(prevWh.name)
+      ) {
+        syncedOrigin = {
+          originWarehouseName: trimmedName,
+          originWarehouseCode: trimmedCode,
+          originWarehouseAddress: modalFormData.address?.trim() || '',
+          originWarehousePhone: modalFormData.phone?.trim() || '',
+          originWarehouseManager: modalFormData.managerName?.trim() || '',
+        };
+        setOriginWarehouseFormData(syncedOrigin);
+      }
 
       if (modalFormData.isDefault) {
         targetDefaultId = editingWarehouseId;
@@ -281,7 +411,7 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
       const newWh: WarehouseInfo = {
         id: newId,
         name: trimmedName,
-        code: modalFormData.code?.trim() || `WH-0${warehouseList.length + 1}`,
+        code: trimmedCode || generateNextWarehouseCode(warehouseList),
         address: modalFormData.address?.trim() || '',
         phone: modalFormData.phone?.trim() || '',
         managerName: modalFormData.managerName?.trim() || '',
@@ -307,12 +437,16 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
     setWarehouseList(finalWarehouses);
     setIsModalOpen(false);
 
-    // Persist immediately
     const updatedSettings: StoreSettings = {
-      ...settings,
-      warehouses: finalWarehouses,
-      defaultWarehouseId: targetDefaultId,
+      ...buildMergedSettings(finalWarehouses, targetDefaultId),
+      originWarehouseName: syncedOrigin.originWarehouseName.trim() || settings.originWarehouseName || trimmedName,
+      originWarehouseCode: syncedOrigin.originWarehouseCode.trim(),
+      originWarehouseAddress: syncedOrigin.originWarehouseAddress.trim(),
+      originWarehousePhone: syncedOrigin.originWarehousePhone.trim(),
+      originWarehouseManager: syncedOrigin.originWarehouseManager.trim(),
     };
+    isFormDirty.current = false;
+    setHasPendingChanges(false);
     onSaveSettings(updatedSettings);
     StorageService.saveSettings(updatedSettings);
   };
@@ -350,24 +484,35 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
       isDefault: w.id === newDefault,
     }));
 
+    // If origin warehouse pointed to deleted warehouse, fall back to the new default warehouse
+    let nextOrigin = originWarehouseFormData;
+    if (normalizeWarehouseKey(originWarehouseFormData.originWarehouseName) === normalizeWarehouseKey(name)) {
+      const replacementWh = finalWarehouses.find((w) => w.id === newDefault) || finalWarehouses[0];
+      if (replacementWh) {
+        nextOrigin = {
+          originWarehouseName: replacementWh.name,
+          originWarehouseCode: replacementWh.code || '',
+          originWarehouseAddress: replacementWh.address || '',
+          originWarehousePhone: replacementWh.phone || '',
+          originWarehouseManager: replacementWh.managerName || '',
+        };
+        setOriginWarehouseFormData(nextOrigin);
+      }
+    }
+
     setWarehouseList(finalWarehouses);
     setWarehouseToDelete(null);
 
-    // Persist changes immediately to settings
     const newSettings: StoreSettings = {
-      ...settings,
-      warehouses: finalWarehouses,
-      defaultWarehouseId: newDefault,
-      originWarehouseName: originWarehouseFormData.originWarehouseName.trim() || 'انبار مرکزی سپهر',
-      originWarehouseCode: originWarehouseFormData.originWarehouseCode.trim(),
-      originWarehouseAddress: originWarehouseFormData.originWarehouseAddress.trim(),
-      originWarehousePhone: originWarehouseFormData.originWarehousePhone.trim(),
-      originWarehouseManager: originWarehouseFormData.originWarehouseManager.trim(),
-      enableInventory: inventoryRules.enableInventory,
-      autoDeductStock: inventoryRules.autoDeductStock,
-      allowNegativeStock: inventoryRules.allowNegativeStock,
-      showLowStockAlerts: inventoryRules.showLowStockAlerts,
+      ...buildMergedSettings(finalWarehouses, newDefault),
+      originWarehouseName: nextOrigin.originWarehouseName.trim() || finalWarehouses[0]?.name || 'انبار مرکزی',
+      originWarehouseCode: nextOrigin.originWarehouseCode.trim(),
+      originWarehouseAddress: nextOrigin.originWarehouseAddress.trim(),
+      originWarehousePhone: nextOrigin.originWarehousePhone.trim(),
+      originWarehouseManager: nextOrigin.originWarehouseManager.trim(),
     };
+    isFormDirty.current = false;
+    setHasPendingChanges(false);
     onSaveSettings(newSettings);
     StorageService.saveSettings(newSettings);
 
@@ -377,51 +522,41 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
   // Quick Copy from a warehouse into Origin Warehouse Settings
   const handleCopyWarehouseToOrigin = (wh: WarehouseInfo) => {
     isFormDirty.current = true;
+    setHasPendingChanges(true);
     setOriginWarehouseFormData({
       originWarehouseName: wh.name,
-      originWarehouseCode: wh.code || 'WH-01',
+      originWarehouseCode: wh.code || '',
       originWarehouseAddress: wh.address || '',
       originWarehousePhone: wh.phone || '',
       originWarehouseManager: wh.managerName || '',
     });
-    showNotification(`مشخصات انبار «${wh.name}» در تنظیمات انبار مبدأ درج گردید.`);
+    showNotification(`مشخصات انبار «${wh.name}» در فیلدهای انبار مبدأ جایگذاری شد (برای ثبت نهایی ذخیره را بزنید).`);
   };
 
   // Master Save Function (Saves everything into StoreSettings)
   const handleMasterSave = () => {
-    setIsSaving(true);
-    const updatedWarehouses = warehouseList.map((w) => ({
-      ...w,
-      isDefault: w.id === defaultWarehouseId,
-    }));
+    if (!originWarehouseFormData.originWarehouseName.trim()) {
+      showNotification('نام انبار مبدأ بارگیری نمی‌تواند خالی باشد.', 'error');
+      return;
+    }
 
-    const newSettings: StoreSettings = {
-      ...settings,
-      warehouses: updatedWarehouses,
-      defaultWarehouseId: defaultWarehouseId,
-      originWarehouseName: originWarehouseFormData.originWarehouseName.trim() || 'انبار مرکزی سپهر',
-      originWarehouseCode: originWarehouseFormData.originWarehouseCode.trim(),
-      originWarehouseAddress: originWarehouseFormData.originWarehouseAddress.trim(),
-      originWarehousePhone: originWarehouseFormData.originWarehousePhone.trim(),
-      originWarehouseManager: originWarehouseFormData.originWarehouseManager.trim(),
-      enableInventory: inventoryRules.enableInventory,
-      autoDeductStock: inventoryRules.autoDeductStock,
-      allowNegativeStock: inventoryRules.allowNegativeStock,
-      showLowStockAlerts: inventoryRules.showLowStockAlerts,
-    };
+    setIsSaving(true);
+    const newSettings = buildMergedSettings();
 
     isFormDirty.current = false;
+    setHasPendingChanges(false);
     onSaveSettings(newSettings);
     StorageService.saveSettings(newSettings);
-    showNotification('کلیه تنظیمات و پیکربندی انبارها با موفقیت در سیستم و سرور ذخیره شد.');
+    showNotification('کلیه تنظیمات و پیکربندی انبارها با موفقیت در سیستم ذخیره شد.');
     setTimeout(() => {
       setIsSaving(false);
-    }, 500);
+    }, 450);
   };
 
   const defaultWh = warehouseList.find((w) => w.id === defaultWarehouseId) || warehouseList[0];
   const lowStockCount = products.filter((p) => p.stock <= p.minStockAlert).length;
   const totalStockUnits = products.reduce((sum, p) => sum + (p.stock || 0), 0);
+  const latestMovementDate = movements.length > 0 ? movements[0]?.date : '';
 
   return (
     <div id="warehouse-settings-manager" className="space-y-6">
@@ -465,8 +600,8 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
           </div>
         </div>
 
-        {/* Master Save Button */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Master Save & Discard Buttons */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {onNavigateToTab && (
             <button
               type="button"
@@ -480,18 +615,69 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
             </button>
           )}
 
+          {hasPendingChanges && (
+            <button
+              type="button"
+              id="warehouse-discard-btn"
+              onClick={handleDiscardChanges}
+              className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>بازگردانی</span>
+            </button>
+          )}
+
           <button
             type="button"
             id="warehouse-master-save-btn"
             onClick={handleMasterSave}
             disabled={isSaving}
-            className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-sm shadow-emerald-200 cursor-pointer"
+            className={`flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer ${
+              hasPendingChanges
+                ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-200 ring-2 ring-amber-300/60'
+                : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-200'
+            }`}
           >
             <Save className={`w-4 h-4 ${isSaving ? 'animate-spin' : ''}`} />
-            <span>{isSaving ? 'در حال ذخیره‌سازی...' : 'ذخیره تنظیمات انبار'}</span>
+            <span>
+              {isSaving
+                ? 'در حال ذخیره‌سازی...'
+                : hasPendingChanges
+                ? 'ذخیره تغییرات ذخیره‌نشده'
+                : 'ذخیره تنظیمات انبار'}
+            </span>
           </button>
         </div>
       </div>
+
+      {/* Pending Unsaved Banner */}
+      {hasPendingChanges && (
+        <div
+          id="warehouse-unsaved-banner"
+          className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span className="font-bold">تغییراتی در مشخصات انبار مبدأ یا قوانین انبارداری ایجاد شده و هنوز ذخیره نشده است.</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDiscardChanges}
+              className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 font-bold text-[11px] cursor-pointer"
+            >
+              انصراف
+            </button>
+            <button
+              type="button"
+              onClick={handleMasterSave}
+              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer"
+            >
+              ذخیره اکنون
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Mini Stats Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -548,15 +734,19 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
-            <span className="text-slate-400 text-[11px] block">کسر خودکار موجودی:</span>
+            <span className="text-slate-400 text-[11px] block">وضعیت کسر موجودی و کاردکس:</span>
             <span
               className={`text-sm font-black mt-0.5 block ${
                 inventoryRules.autoDeductStock ? 'text-emerald-600' : 'text-rose-600'
               }`}
             >
-              {inventoryRules.autoDeductStock ? 'فعال (با صدور فاکتور)' : 'غیرفعال (دستی)'}
+              {inventoryRules.autoDeductStock ? 'کسر خودکار فعال' : 'کسر دستی'}
             </span>
-            <span className="text-[10px] text-slate-500">همگام با ثبت سفارش</span>
+            <span className="text-[10px] text-slate-500">
+              {movements.length > 0
+                ? `${toPersianDigits(movements.length)} گردش ثبت‌شده${latestMovementDate ? ` (آخرین: ${toPersianDigits(latestMovementDate)})` : ''}`
+                : 'بدون گردش ثبت‌شده'}
+            </span>
           </div>
           <div
             className={`p-2.5 rounded-xl ${
@@ -752,6 +942,8 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
               جایگذاری سریع از:
             </span>
             <select
+              value=""
+              id="origin-warehouse-quick-sync-select"
               onChange={(e) => {
                 const targetId = e.target.value;
                 const wh = warehouseList.find((w) => w.id === targetId);
@@ -854,17 +1046,17 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <span className="font-black text-slate-900">
-                  {originWarehouseFormData.originWarehouseName || 'انبار مرکزی سپهر'}
+                  {originWarehouseFormData.originWarehouseName.trim() || 'نام انبار مبدأ وارد نشده'}
                 </span>
-                {originWarehouseFormData.originWarehouseCode && (
+                {originWarehouseFormData.originWarehouseCode.trim() && (
                   <span className="bg-slate-100 text-slate-700 text-[10px] font-mono px-1.5 py-0.5 rounded">
-                    کد: {toPersianDigits(originWarehouseFormData.originWarehouseCode)}
+                    کد: {toPersianDigits(originWarehouseFormData.originWarehouseCode.trim())}
                   </span>
                 )}
               </div>
               <span className="text-[11px] text-slate-500">
                 مسئول انبار:{' '}
-                <strong>{originWarehouseFormData.originWarehouseManager || 'مرتضی اکبری'}</strong>
+                <strong>{originWarehouseFormData.originWarehouseManager.trim() || 'متصدی انبار / کاربر ثبت‌کننده'}</strong>
               </span>
             </div>
 
@@ -873,17 +1065,20 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
                 <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <span>
                   نشانی:{' '}
-                  {originWarehouseFormData.originWarehouseAddress ||
-                    'تهران، جاده مخصوص، کیلومتر ۱۲، خیابان بهار، سوله شماره ۴'}
+                  {originWarehouseFormData.originWarehouseAddress.trim() ||
+                    settings.address ||
+                    'ثبت نشده'}
                 </span>
               </div>
               <div className="flex items-center gap-1 font-mono shrink-0">
                 <Phone className="w-3.5 h-3.5 text-slate-400" />
                 <span>
                   تلفن:{' '}
-                  {originWarehouseFormData.originWarehousePhone
-                    ? toPersianDigits(originWarehouseFormData.originWarehousePhone)
-                    : '۰۲۱-۵۵۴۴۳۳۲۲'}
+                  {originWarehouseFormData.originWarehousePhone.trim()
+                    ? toPersianDigits(originWarehouseFormData.originWarehousePhone.trim())
+                    : settings.phone
+                    ? toPersianDigits(settings.phone)
+                    : '---'}
                 </span>
               </div>
             </div>
@@ -922,7 +1117,8 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
             <p className="text-slate-400">با زدن دکمه «مدیریت و حذف خودروها» می‌توانید ناوگان باربری خود را تعریف کنید.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {savedVehicles.slice(0, 6).map((veh) => (
               <div
                 key={veh.id}
@@ -1006,6 +1202,18 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
               </div>
             ))}
           </div>
+          {savedVehicles.length > 6 && (
+            <div className="pt-2 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setIsFleetModalOpen(true)}
+                className="text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-4 py-1.5 rounded-xl transition-colors cursor-pointer"
+              >
+                مشاهده و مدیریت همه خودروها ({toPersianDigits(savedVehicles.length)} مورد) ←
+              </button>
+            </div>
+          )}
+          </>
         )}
       </div>
 
@@ -1151,7 +1359,12 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
 
       {/* MODAL: ADD / EDIT WAREHOUSE */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs font-['Vazirmatn']">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsModalOpen(false);
+          }}
+          className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs font-['Vazirmatn']"
+        >
           <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden border border-slate-200 animate-scaleUp">
             <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between border-b border-slate-800">
               <div className="flex items-center gap-2">
@@ -1170,6 +1383,12 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
             </div>
 
             <form onSubmit={handleSaveModal} className="p-4 sm:p-5 space-y-3.5 text-xs">
+              {modalError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2 rounded-xl font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
                   نام انبار <span className="text-rose-500">*</span>
@@ -1274,6 +1493,9 @@ export const WarehouseSettingsManager: React.FC<WarehouseSettingsManagerProps> =
       {warehouseToDelete && (
         <div
           id="delete-warehouse-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setWarehouseToDelete(null);
+          }}
           className="fixed inset-0 z-70 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs font-['Vazirmatn']"
         >
           <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden border border-slate-200">

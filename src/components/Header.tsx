@@ -22,8 +22,10 @@ import {
   Lock,
   LogIn,
   LogOut,
-  ShoppingCart
+  ShoppingCart,
+  AlertTriangle
 } from 'lucide-react';
+import { toPersianDigits } from '../utils/jalali';
 
 interface HeaderProps {
   settings?: StoreSettings;
@@ -106,7 +108,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div 
               onClick={() => setActiveTab('dashboard')}
               className="flex items-center gap-2.5 min-w-0 cursor-pointer" 
-              title={safeSettings?.storeName || 'سیستم فاکتور و انبارداری'}
+              title={safeSettings?.storeName || 'مافی'}
             >
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-md shadow-emerald-200 shrink-0">
                 <FileSpreadsheet className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -114,7 +116,7 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 sm:gap-2">
                   <h1 className="font-extrabold text-sm sm:text-base md:text-lg text-slate-800 tracking-tight truncate">
-                    {safeSettings?.appName || safeSettings?.storeName || 'سیستم فاکتور و انبارداری'}
+                    {safeSettings?.appName || safeSettings?.storeName || 'مافی'}
                   </h1>
                   {safeSettings?.showStoreEditionBadge !== false && (
                     <span className="hidden sm:inline-block text-[10px] sm:text-[11px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
@@ -129,8 +131,27 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Left Action Area: Clock & User Switcher */}
+          {/* Left Action Area: Low Stock Alert, Clock & User Switcher */}
           <div className="flex items-center gap-2 sm:gap-3">
+            {/* Low Stock Alert Indicator */}
+            {safeSettings?.showLowStockAlerts !== false &&
+              lowStockCount > 0 &&
+              isTabPermitted('inventory', currentUser, safeSettings) && (
+                <button
+                  type="button"
+                  id="header-low-stock-alert-btn"
+                  onClick={() => setActiveTab('inventory')}
+                  title={`${toPersianDigits(lowStockCount)} قلم کالا به حداقل موجودی رسیده است — کلیک جهت مشاهده در انبار`}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300/90 text-xs font-extrabold transition-all cursor-pointer shadow-2xs shrink-0 animate-pulse"
+                >
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span className="hidden md:inline">کمبود موجودی:</span>
+                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-lg bg-amber-400 text-amber-950 font-black text-[11px] font-mono">
+                    {toPersianDigits(lowStockCount)}
+                  </span>
+                </button>
+              )}
+
             {/* Current Date & Clock (on wider screens) */}
             {safeSettings?.showHeaderClock !== false && (
               <div className="hidden xl:flex flex-col items-end text-xs text-slate-500 bg-slate-50 border border-slate-200/80 px-3 py-1.5 rounded-lg">

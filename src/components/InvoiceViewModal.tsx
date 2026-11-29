@@ -217,12 +217,13 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
   const liveColWidthDiscount = Math.round((currentPrintLayout.colWidthDiscount || 75) * scaleRatio);
   const liveColWidthTotal = Math.round((currentPrintLayout.colWidthTotal || 155) * scaleRatio);
 
-  const officialTaxPercent = settings.officialTaxPercent ?? settings.taxPercent ?? 10;
+  const officialTaxPercent = Math.min(100, Math.max(0, Number(settings.officialTaxPercent ?? settings.taxPercent ?? 10) || 0));
+  const autoApplyOfficialTax = settings.autoApplyOfficialTax !== false;
   const isOfficial = currentTemplate === 'official';
 
   const effectiveTaxRate = (invoice.taxRate && invoice.taxRate > 0)
     ? invoice.taxRate
-    : (isOfficial ? officialTaxPercent : 0);
+    : (isOfficial && autoApplyOfficialTax ? officialTaxPercent : 0);
 
   const taxableAmount = Math.max(0, invoice.subtotal - invoice.totalDiscount);
 
@@ -694,16 +695,18 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                 </button>
 
                 {/* Customer Public Web Link Trigger */}
-                <button
-                  type="button"
-                  id="invoice-header-weblink-btn"
-                  onClick={() => setIsShareLinkModalOpen(true)}
-                  title="ارسال و تنظیم لینک نسخه تحت وب برای مشتری"
-                  className="flex items-center gap-1 bg-indigo-950/70 hover:bg-indigo-900 text-indigo-300 hover:text-white px-2 py-1 rounded-lg border border-indigo-600/40 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Globe className="w-3.5 h-3.5 text-indigo-400" />
-                  <span className="hidden xs:inline">لینک آنلاین</span>
-                </button>
+                {settings.webInvoiceEnabled !== false && (
+                  <button
+                    type="button"
+                    id="invoice-header-weblink-btn"
+                    onClick={() => setIsShareLinkModalOpen(true)}
+                    title="ارسال و تنظیم لینک نسخه تحت وب برای مشتری"
+                    className="flex items-center gap-1 bg-indigo-950/70 hover:bg-indigo-900 text-indigo-300 hover:text-white px-2 py-1 rounded-lg border border-indigo-600/40 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Globe className="w-3.5 h-3.5 text-indigo-400" />
+                    <span className="hidden xs:inline">لینک آنلاین</span>
+                  </button>
+                )}
 
                 {/* Social Media & Messengers Modal Trigger */}
                 <button

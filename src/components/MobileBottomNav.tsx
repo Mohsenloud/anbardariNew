@@ -73,8 +73,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     });
   };
 
-  // Products count for the red badge on dashboard
-  const productCount = StorageService.getProducts().length || 0;
+  // Products count for the red badge on dashboard (only when inventory module is active)
+  const productCount = canInventory ? StorageService.getProducts().length || 0 : 0;
 
   // The bottom nav items:
   // داشبورد | کالا (در صورت دسترسی) یا سفارشات | بیشتر
@@ -95,7 +95,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             id: 'inventory',
             label: 'کالا',
             icon: Package,
-            badge: lowStockCount > 0 ? toPersianDigits(lowStockCount) : undefined,
+            badge:
+              safeSettings?.showLowStockAlerts !== false && lowStockCount > 0
+                ? toPersianDigits(lowStockCount)
+                : undefined,
             onClick: () => {
               setShowMoreMenu(false);
               setActiveTab('inventory');
@@ -253,7 +256,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               )}
 
               {/* انتقال مستقیم / امانی انبار */}
-              {canInventory && (
+              {canInventory && safeSettings?.enableDirectTransfers !== false && (
                 <button
                   type="button"
                   id="drawer-btn-transfers"

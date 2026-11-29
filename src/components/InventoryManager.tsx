@@ -136,9 +136,21 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       setActiveSubTab('inbound-receipts');
       onSubTabChange?.('inbound-receipts');
     } else if (initialSubTab && initialSubTab !== activeSubTab) {
-      setActiveSubTab(initialSubTab);
+      if (initialSubTab === 'direct-transfers' && settings?.enableDirectTransfers === false) {
+        setActiveSubTab('items');
+        onSubTabChange?.('items');
+      } else {
+        setActiveSubTab(initialSubTab);
+      }
     }
-  }, [initialSubTab, selectedInboundReceiptId]);
+  }, [initialSubTab, selectedInboundReceiptId, settings?.enableDirectTransfers]);
+
+  useEffect(() => {
+    if (activeSubTab === 'direct-transfers' && settings?.enableDirectTransfers === false) {
+      setActiveSubTab('items');
+      onSubTabChange?.('items');
+    }
+  }, [activeSubTab, settings?.enableDirectTransfers]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>(() => {
     try {
@@ -906,7 +918,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       {/* MOBILE-FIRST DEDICATED WAREHOUSE NAVIGATION BAR (STICKY BELOW MAIN HEADER) */}
       <div className="sm:hidden sticky top-16 z-20 bg-slate-100/95 backdrop-blur-xs pb-2 pt-1.5 -mx-3 px-3 border-b border-slate-200/90 shadow-2xs">
         {/* 5 Ergonomic Mobile Touch Tabs */}
-        <div className="grid grid-cols-5 gap-1 p-1 bg-white rounded-2xl border border-slate-200/90 shadow-xs">
+        <div className={`grid gap-1 p-1 bg-white rounded-2xl border border-slate-200/90 shadow-xs ${settings?.enableDirectTransfers !== false ? 'grid-cols-5' : 'grid-cols-4'}`}>
           {/* Tab 1: کالاها و موجودی */}
           <button
             type="button"
@@ -984,22 +996,24 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           </button>
 
           {/* Tab 4: خروج مستقیم بدون فاکتور (امانی / تعمیرات) */}
-          <button
-            type="button"
-            id="mobile-tab-direct-transfers"
-            onClick={() => handleSelectSubTab('direct-transfers')}
-            className={`flex flex-col items-center justify-center py-2 px-0.5 rounded-xl transition-all duration-200 active:scale-95 cursor-pointer relative ${
-              activeSubTab === 'direct-transfers'
-                ? 'bg-gradient-to-b from-amber-600 to-amber-700 text-white shadow-xs font-black ring-1 ring-amber-500/30'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-semibold'
-            }`}
-          >
-            <ArrowLeftRight className="w-4 h-4" />
-            <span className="text-[10px] mt-0.5 whitespace-nowrap font-bold">تعمیرات/امانی</span>
-            <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'direct-transfers' ? 'text-amber-100 font-bold' : 'text-slate-400'}`}>
-              ({toPersianDigits(directTransfers.length)})
-            </span>
-          </button>
+          {settings?.enableDirectTransfers !== false && (
+            <button
+              type="button"
+              id="mobile-tab-direct-transfers"
+              onClick={() => handleSelectSubTab('direct-transfers')}
+              className={`flex flex-col items-center justify-center py-2 px-0.5 rounded-xl transition-all duration-200 active:scale-95 cursor-pointer relative ${
+                activeSubTab === 'direct-transfers'
+                  ? 'bg-gradient-to-b from-amber-600 to-amber-700 text-white shadow-xs font-black ring-1 ring-amber-500/30'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-semibold'
+              }`}
+            >
+              <ArrowLeftRight className="w-4 h-4" />
+              <span className="text-[10px] mt-0.5 whitespace-nowrap font-bold">تعمیرات/امانی</span>
+              <span className={`text-[9px] font-mono tabular-nums ${activeSubTab === 'direct-transfers' ? 'text-amber-100 font-bold' : 'text-slate-400'}`}>
+                ({toPersianDigits(directTransfers.length)})
+              </span>
+            </button>
+          )}
 
           {/* Tab 5: گردش و کاردکس */}
           <button
@@ -1162,7 +1176,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
         {/* Bottom Tier: Modern 5-Segment Grid (Desktop & Tablet) */}
         <div className="hidden sm:block border-t border-slate-100/90 pt-3 mt-3">
-          <div className="grid grid-cols-5 gap-1.5 p-1.5 bg-slate-100/80 rounded-2xl border border-slate-200/80 shadow-2xs w-full">
+          <div className={`grid gap-1.5 p-1.5 bg-slate-100/80 rounded-2xl border border-slate-200/80 shadow-2xs w-full ${settings?.enableDirectTransfers !== false ? 'grid-cols-5' : 'grid-cols-4'}`}>
             {/* Tab 1: کالاها و موجودی */}
             <button
               type="button"
@@ -1241,25 +1255,27 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             </button>
 
             {/* Tab 4: امانی و تعمیرات */}
-            <button
-              type="button"
-              id="subtab-direct-transfers"
-              onClick={() => handleSelectSubTab('direct-transfers')}
-              title={`کل برگه‌های امانی/تعمیرات: ${toPersianDigits(directTransfers.length)}${activeDirectCount > 0 ? ` • بیرون از انبار: ${toPersianDigits(activeDirectCount)}` : ''}`}
-              className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
-                activeSubTab === 'direct-transfers'
-                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/90 font-black ring-1 ring-amber-500/20'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold border border-transparent'
-              }`}
-            >
-              <ArrowLeftRight className={`w-4 h-4 shrink-0 transition-colors ${activeSubTab === 'direct-transfers' ? 'text-amber-600' : 'text-slate-400'}`} />
-              <span className="truncate">امانی و تعمیرات</span>
-              <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
-                activeSubTab === 'direct-transfers' ? 'bg-amber-50 text-amber-700 border border-amber-200/70' : 'bg-slate-200/80 text-slate-700'
-              }`}>
-                {toPersianDigits(directTransfers.length)}
-              </span>
-            </button>
+            {settings?.enableDirectTransfers !== false && (
+              <button
+                type="button"
+                id="subtab-direct-transfers"
+                onClick={() => handleSelectSubTab('direct-transfers')}
+                title={`کل برگه‌های امانی/تعمیرات: ${toPersianDigits(directTransfers.length)}${activeDirectCount > 0 ? ` • بیرون از انبار: ${toPersianDigits(activeDirectCount)}` : ''}`}
+                className={`flex items-center justify-center gap-1.5 lg:gap-2 py-2 px-2 rounded-xl text-xs transition-all duration-150 cursor-pointer select-none active:scale-98 ${
+                  activeSubTab === 'direct-transfers'
+                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200/90 font-black ring-1 ring-amber-500/20'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-bold border border-transparent'
+                }`}
+              >
+                <ArrowLeftRight className={`w-4 h-4 shrink-0 transition-colors ${activeSubTab === 'direct-transfers' ? 'text-amber-600' : 'text-slate-400'}`} />
+                <span className="truncate">امانی و تعمیرات</span>
+                <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-lg font-bold transition-colors shrink-0 ${
+                  activeSubTab === 'direct-transfers' ? 'bg-amber-50 text-amber-700 border border-amber-200/70' : 'bg-slate-200/80 text-slate-700'
+                }`}>
+                  {toPersianDigits(directTransfers.length)}
+                </span>
+              </button>
+            )}
 
             {/* Tab 5: گردش و کاردکس */}
             <button

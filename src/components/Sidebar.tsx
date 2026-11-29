@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { StoreSettings, AppUser } from '../types';
 import { StorageService } from '../utils/storage';
 import { toPersianDigits, getCurrentJalaliDate } from '../utils/jalali';
+import { APP_BRAND_NAME, APP_VERSION_FA } from '../utils/appInfo';
 import { isTabPermitted, getRoleBadgeConfig } from '../utils/permissions';
 import { clearAppCacheAndReload } from '../utils/appUpdater';
 import {
@@ -167,12 +168,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Truck,
       pendingCount: pendingExitSlipCount,
     },
-    {
-      id: 'direct-transfers',
-      label: 'امانی و تعمیرات',
-      title: 'امانی و تعمیرات (بدون فاکتور)',
-      icon: ArrowRightLeft,
-    },
+    ...(safeSettings?.enableDirectTransfers !== false
+      ? [
+          {
+            id: 'direct-transfers' as InventorySubTabKey,
+            label: 'امانی و تعمیرات',
+            title: 'امانی و تعمیرات (بدون فاکتور)',
+            icon: ArrowRightLeft,
+          },
+        ]
+      : []),
     {
       id: 'movements',
       label: 'گردش و کاردکس انبار',
@@ -328,7 +333,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={() => setActiveTab('dashboard')}
               className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 flex items-center justify-center text-white shadow-xs shrink-0 cursor-pointer hover:opacity-95 transition-opacity"
-              title={safeSettings?.appName || safeSettings?.storeName || 'سیستم فاکتور و انبارداری'}
+              title={safeSettings?.appName || safeSettings?.storeName || APP_BRAND_NAME}
             >
               <FileSpreadsheet className="w-4 h-4 stroke-[2.2]" />
             </button>
@@ -336,7 +341,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {!isCollapsedDesktop && (
               <div className="min-w-0 flex-1">
                 <h1 className="font-black text-xs text-slate-800 truncate leading-tight">
-                  {safeSettings?.appName || safeSettings?.storeName || 'فاکتورساز'}
+                  {safeSettings?.appName || safeSettings?.storeName || APP_BRAND_NAME}
                 </h1>
                 <p className="text-[10px] text-slate-400 truncate mt-0.5 font-medium">
                   {safeSettings?.storeName || 'فروش و انبارداری'}
@@ -757,6 +762,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             )
           )}
+
+          {/* App Name & Version Footer */}
+          <div
+            className={`pt-1.5 border-t border-slate-200/70 flex items-center ${
+              isCollapsedDesktop ? 'flex-col justify-center gap-0.5' : 'justify-between px-1'
+            }`}
+            title={`${APP_BRAND_NAME} — نسخه ${APP_VERSION_FA}`}
+          >
+            {isCollapsedDesktop ? (
+              <>
+                <span className="text-[10px] font-black text-slate-700 leading-none">
+                  {APP_BRAND_NAME}
+                </span>
+                <span className="text-[9px] font-bold text-slate-500 font-mono leading-none">
+                  نسخه {APP_VERSION_FA}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-[11px] font-black text-slate-700 truncate">
+                  {APP_BRAND_NAME}
+                </span>
+                <span className="text-[10px] font-bold text-slate-600 bg-slate-200/70 border border-slate-300/60 px-1.5 py-0.5 rounded-md font-mono shrink-0">
+                  نسخه {APP_VERSION_FA}
+                </span>
+              </>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -785,7 +818,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h2 className="font-black text-xs text-slate-800 truncate">
-                    {safeSettings?.appName || safeSettings?.storeName || 'سیستم فاکتور'}
+                    {safeSettings?.appName || safeSettings?.storeName || APP_BRAND_NAME}
                   </h2>
                   <p className="text-[10px] text-slate-400 truncate">
                     {toPersianDigits(currentDate)}
@@ -1055,6 +1088,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* App Name & Version Footer */}
+              <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between px-1">
+                <span className="text-[11px] font-black text-slate-700">
+                  {APP_BRAND_NAME}
+                </span>
+                <span className="text-[10px] font-bold text-slate-600 bg-slate-200/70 border border-slate-300/60 px-1.5 py-0.5 rounded-md font-mono">
+                  نسخه {APP_VERSION_FA}
+                </span>
+              </div>
             </div>
           </div>
         </div>

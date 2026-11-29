@@ -576,7 +576,7 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                   )}
 
                   {/* Public Web Link for Customer */}
-                  {onOpenShareLinkModal && !isReadOnly && (
+                  {onOpenShareLinkModal && !isReadOnly && settings.webInvoiceEnabled !== false && (
                     <button
                       type="button"
                       onClick={() => {

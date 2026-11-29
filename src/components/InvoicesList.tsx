@@ -585,7 +585,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                 )}
 
                 {/* 2. پیش‌فاکتور جدید */}
-                {canCreate && onNewProforma && (
+                {canCreate && onNewProforma && settings.enableProforma !== false && (
                   <button
                     type="button"
                     id="invoices-list-new-proforma-btn"

@@ -259,7 +259,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     });
   };
 
-  const displayStoreName = settings?.appName || settings?.storeName || 'سامانه صدور فاکتور و مدیریت فروشگاه';
+  const displayStoreName = settings?.appName || settings?.storeName || 'مافی';
 
   return (
     <div className="min-h-screen w-full bg-gradient-to-br from-slate-900 via-slate-800 to-teal-950 flex flex-col justify-between items-center p-4 sm:p-6 text-right selection:bg-emerald-500 selection:text-white relative overflow-hidden">

@@ -2247,16 +2247,17 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
                     انتخاب از انبارهای تعریف‌شده:
                   </label>
                   <select
+                    value=""
                     onChange={(e) => {
                       const selId = e.target.value;
                       const wh = settings.warehouses?.find(w => w.id === selId);
                       if (wh) {
                         setOriginWarehouseFormData({
                           originWarehouseName: wh.name,
-                          originWarehouseCode: wh.code || originWarehouseFormData.originWarehouseCode,
-                          originWarehouseAddress: wh.address || originWarehouseFormData.originWarehouseAddress,
-                          originWarehousePhone: wh.phone || originWarehouseFormData.originWarehousePhone,
-                          originWarehouseManager: wh.managerName || originWarehouseFormData.originWarehouseManager,
+                          originWarehouseCode: wh.code || '',
+                          originWarehouseAddress: wh.address || '',
+                          originWarehousePhone: wh.phone || '',
+                          originWarehouseManager: wh.managerName || '',
                         });
                       }
                     }}

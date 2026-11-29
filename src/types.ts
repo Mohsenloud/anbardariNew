@@ -349,6 +349,10 @@ export interface StoreSettings {
   enableInventory: boolean; // ماژول انبارداری و کاردکس
   enableCustomers: boolean; // ماژول مدیریت مشتریان
   enableReports: boolean; // ماژول گزارشات و سود و زیان
+  enablePurchases?: boolean; // ماژول خرید کالا و فاکتورهای خرید
+  enablePayments?: boolean; // ماژول دریافت و پرداخت‌ها
+  enableProforma?: boolean; // ماژول صدور پیش‌فاکتورها
+  enableDirectTransfers?: boolean; // ماژول حواله‌های امانی و تعمیرات
   showLowStockAlerts: boolean; // نمایش هشدارهای کمبود موجودی در بالای صفحه
   showHeaderClock: boolean; // نمایش ساعت و تقویم در سربرگ
 

@@ -106,13 +106,20 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
   // Document mode (Regular invoice vs Proforma)
   const [isProforma, setIsProforma] = useState<boolean>(() => {
     if (editingInvoice) return !!editingInvoice.isProforma;
+    if (settings.enableProforma === false) return false;
     return initialIsProforma;
   });
 
+  useEffect(() => {
+    if (!editingInvoice && settings.enableProforma === false && isProforma) {
+      setIsProforma(false);
+    }
+  }, [editingInvoice, settings.enableProforma, isProforma]);
+
   // Invoice Number & Date & Type (شماره‌گذاری ترتیبی و منظم بر اساس سوابق فاکتورها)
   const initialInvoiceNum = useMemo(() => {
-    return StorageService.getNextInvoiceNumber(initialIsProforma);
-  }, [initialIsProforma]);
+    return StorageService.getNextInvoiceNumber(settings.enableProforma === false ? false : initialIsProforma);
+  }, [initialIsProforma, settings.enableProforma]);
 
   const [invoiceNumber, setInvoiceNumber] = useState<string>(() => {
     if (editingInvoice) return editingInvoice.invoiceNumber;
@@ -120,6 +127,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
   });
 
   const handleToggleProforma = (proformaVal: boolean) => {
+    if (settings.enableProforma === false && proformaVal) return;
     setIsProforma(proformaVal);
     if (!isEditing) {
       if (!invoiceNumber || invoiceNumber.startsWith('PF-') || invoiceNumber.startsWith('INV-')) {
@@ -204,7 +212,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
   const [filterQuery, setFilterQuery] = useState<string>('');
 
   // Official tax rate from settings
-  const officialTaxPercent = settings.officialTaxPercent ?? settings.taxPercent ?? 10;
+  const officialTaxPercent = Math.min(100, Math.max(0, Number(settings.officialTaxPercent ?? settings.taxPercent ?? 10) || 0));
   const autoApplyOfficialTax = settings.autoApplyOfficialTax !== false;
 
   // Tax & Discount & Payments
@@ -213,14 +221,19 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
     if (savedDraft?.taxEnabled !== undefined) return savedDraft.taxEnabled;
     const initialTpl = settings.defaultTemplate || 'standard';
     if (initialTpl === 'official' && autoApplyOfficialTax) return true;
-    return settings.taxEnabled;
+    return Boolean(settings.taxEnabled);
   });
   const [taxRate, setTaxRate] = useState<number>(() => {
     if (editingInvoice && editingInvoice.taxRate > 0) return editingInvoice.taxRate;
     if (savedDraft?.taxRate !== undefined) return savedDraft.taxRate;
     const initialTpl = editingInvoice ? (editingInvoice.type || 'standard') : (settings.defaultTemplate || 'standard');
     if (initialTpl === 'official' && autoApplyOfficialTax) return officialTaxPercent;
-    return settings.taxPercent || 10;
+    return Math.min(100, Math.max(0, Number(settings.taxPercent ?? 10) || 0));
+  });
+  const [wasAutoTaxApplied, setWasAutoTaxApplied] = useState<boolean>(() => {
+    if (editingInvoice) return false;
+    const initialTpl = savedDraft?.invoiceType || settings.defaultTemplate || 'standard';
+    return initialTpl === 'official' && autoApplyOfficialTax && !settings.taxEnabled;
   });
   const [taxToast, setTaxToast] = useState<string>('');
 
@@ -230,8 +243,13 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
       setTaxEnabled(true);
       const rate = officialTaxPercent;
       setTaxRate(rate);
+      setWasAutoTaxApplied(true);
       setTaxToast(`تم فاکتور رسمی دارایی انتخاب شد؛ مالیات بر ارزش افزوده (${toPersianDigits(rate)}٪) به فاکتور افزوده گردید.`);
       setTimeout(() => setTaxToast(''), 4500);
+    } else if (type !== 'official' && wasAutoTaxApplied) {
+      setTaxEnabled(Boolean(settings.taxEnabled));
+      setTaxRate(Math.min(100, Math.max(0, Number(settings.taxPercent ?? 10) || 0)));
+      setWasAutoTaxApplied(false);
     }
   };
 
@@ -243,14 +261,39 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
     if (savedDraft?.extraDiscount !== undefined) return savedDraft.extraDiscount;
     return 0;
   });
+  const enabledPaymentMethods = useMemo<PaymentMethod[]>(() => {
+    const list: PaymentMethod[] = [];
+    if (settings.enableCashPayment !== false) list.push('cash');
+    if (settings.enablePosPayment !== false) list.push('pos');
+    if (settings.enableChequePayment !== false) list.push('cheque');
+    if (settings.enableTransferPayment !== false) list.push('transfer');
+    if (settings.enableCreditPayment !== false) list.push('credit');
+    return list.length > 0 ? list : ['cash'];
+  }, [
+    settings.enableCashPayment,
+    settings.enablePosPayment,
+    settings.enableChequePayment,
+    settings.enableTransferPayment,
+    settings.enableCreditPayment,
+  ]);
+
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() => {
     if (editingInvoice) return editingInvoice.paymentMethod || 'cash';
     if (savedDraft?.paymentMethod) return savedDraft.paymentMethod;
     if (settings.enableCashPayment !== false) return 'cash';
-    if (settings.enableChequePayment) return 'cheque';
+    if (settings.enablePosPayment !== false) return 'pos';
+    if (settings.enableChequePayment !== false) return 'cheque';
     if (settings.enableTransferPayment !== false) return 'transfer';
+    if (settings.enableCreditPayment !== false) return 'credit';
     return 'cash';
   });
+
+  useEffect(() => {
+    if (!editingInvoice && !enabledPaymentMethods.includes(paymentMethod)) {
+      setPaymentMethod(enabledPaymentMethods[0]);
+    }
+  }, [editingInvoice, enabledPaymentMethods, paymentMethod]);
+
   const [paymentStatus, setPaymentStatus] = useState<'paid' | 'unpaid' | 'partial'>(() => {
     if (editingInvoice) return editingInvoice.paymentStatus || 'paid';
     if (savedDraft?.paymentStatus) return savedDraft.paymentStatus;
@@ -260,6 +303,11 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
     if (editingInvoice) return editingInvoice.paidAmount ?? (editingInvoice.paymentStatus === 'paid' ? editingInvoice.finalTotal : 0);
     if (savedDraft?.paidAmount !== undefined) return savedDraft.paidAmount;
     return 0;
+  });
+  const [dueDate, setDueDate] = useState<string>(() => {
+    if (editingInvoice) return editingInvoice.dueDate || '';
+    if (savedDraft?.dueDate) return savedDraft.dueDate;
+    return '';
   });
   const [notes, setNotes] = useState<string>(() => {
     if (editingInvoice) return editingInvoice.notes || '';
@@ -483,7 +531,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
   useEffect(() => {
     if (!editingInvoice) {
       try {
-        if (items.length > 0 || customerName !== 'متفرقه' || customerPhone || notes || extraDiscount > 0) {
+        if (items.length > 0 || customerName !== 'متفرقه' || customerPhone || notes || dueDate || extraDiscount > 0) {
           const draft = {
             invoiceType,
             invoiceDate,
@@ -499,6 +547,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
             paymentMethod,
             paymentStatus,
             paidAmount,
+            dueDate,
             notes,
             chequeNumber,
             chequeDueDate,
@@ -527,6 +576,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
     paymentMethod,
     paymentStatus,
     paidAmount,
+    dueDate,
     notes,
     chequeNumber,
     chequeDueDate,
@@ -535,20 +585,25 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
   ]);
 
   const rowDiscounts = useMemo(() => {
+    if (!isEditing && settings.enableItemDiscount === false) return 0;
     return items.reduce((sum, item) => sum + (item.discount || 0), 0);
-  }, [items]);
+  }, [items, isEditing, settings.enableItemDiscount]);
+
+  const effectiveExtraDiscount = settings.enableInvoiceDiscount !== false ? extraDiscount : 0;
 
   const totalDiscount = useMemo(() => {
-    return rowDiscounts + extraDiscount;
-  }, [rowDiscounts, extraDiscount]);
+    return rowDiscounts + effectiveExtraDiscount;
+  }, [rowDiscounts, effectiveExtraDiscount]);
 
   const taxableAmount = useMemo(() => {
     return Math.max(0, subtotal - totalDiscount);
   }, [subtotal, totalDiscount]);
 
+  const safeTaxRate = Math.min(100, Math.max(0, Number(taxRate) || 0));
+
   const taxAmount = useMemo(() => {
-    return taxEnabled ? Math.round((taxableAmount * taxRate) / 100) : 0;
-  }, [taxEnabled, taxableAmount, taxRate]);
+    return taxEnabled ? Math.round((taxableAmount * safeTaxRate) / 100) : 0;
+  }, [taxEnabled, taxableAmount, safeTaxRate]);
 
   const finalTotal = useMemo(() => {
     return taxableAmount + taxAmount;
@@ -594,7 +649,8 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
         totalDiscount,
         totalTax: taxAmount,
         finalTotal,
-        notes,
+        notes: settings.enableInvoiceNotes !== false ? notes : '',
+        dueDate: settings.enableDueDate !== false ? (dueDate.trim() || undefined) : undefined,
         paymentMethod: paymentMethod === 'cash' ? 'نقدی' : paymentMethod === 'pos' ? 'کارت‌خوان (POS)' : paymentMethod === 'cheque' ? 'چک' : paymentMethod === 'credit' ? 'نسیه / اعتباری' : 'انتقال بانکی',
         createdByName: previewCreator.name || undefined,
         createdByRole: previewCreator.role || undefined,
@@ -602,7 +658,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
       },
       updatedAt: Date.now()
     });
-  }, [items, customerName, customerPhone, customerAddress, customerNationalId, invoiceNumber, invoiceDate, isProforma, invoiceType, subtotal, totalDiscount, taxAmount, finalTotal, notes, paymentMethod, settings, currentUser, editingInvoice]);
+  }, [items, customerName, customerPhone, customerAddress, customerNationalId, invoiceNumber, invoiceDate, isProforma, invoiceType, subtotal, totalDiscount, taxAmount, finalTotal, notes, dueDate, paymentMethod, settings, currentUser, editingInvoice]);
 
   // Product Catalog Categories
   const categories = useMemo(() => {
@@ -958,6 +1014,11 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
       return;
     }
 
+    if (settings.enableProforma === false && !isProforma) {
+      handleConfirmSaveWithType(false, shouldPrint);
+      return;
+    }
+
     setSaveTypePromptModal({
       isOpen: true,
       shouldPrint,
@@ -969,14 +1030,45 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
     setSaveTypePromptModal({ isOpen: false, shouldPrint: false });
 
     // Stock check if saving as official Invoice (deducting stock)
-    if (!asProforma && settings.autoDeductStock) {
-      const stockIssues: string[] = [];
+    if (!asProforma && settings.autoDeductStock !== false) {
+      const requestedMap = new Map<string, { productId: string; variantId?: string; quantity: number }>();
       items.forEach((item) => {
-        if (item.productId) {
-          const prod = products.find((p) => p.id === item.productId);
-          if (prod && item.quantity > prod.stock) {
-            stockIssues.push(`موجودی کالا "${prod.name}" (${prod.stock} ${prod.unit}) کمتر از تعداد فاکتور (${item.quantity}) است.`);
-          }
+        if (!item.productId) return;
+        const key = `${item.productId}::${item.variantId || ''}`;
+        const prev = requestedMap.get(key);
+        requestedMap.set(key, {
+          productId: item.productId,
+          variantId: item.variantId,
+          quantity: (prev?.quantity || 0) + (Number(item.quantity) || 0),
+        });
+      });
+
+      const oldQtyMap = new Map<string, number>();
+      if (editingInvoice && !editingInvoice.isProforma) {
+        editingInvoice.items.forEach((oldItem) => {
+          if (!oldItem.productId) return;
+          const key = `${oldItem.productId}::${oldItem.variantId || ''}`;
+          oldQtyMap.set(key, (oldQtyMap.get(key) || 0) + (Number(oldItem.quantity) || 0));
+        });
+      }
+
+      const stockIssues: string[] = [];
+      requestedMap.forEach((entry, key) => {
+        const prod = products.find((p) => p.id === entry.productId);
+        if (!prod) return;
+        const variant =
+          prod.hasVariants && entry.variantId && Array.isArray(prod.variants)
+            ? prod.variants.find((v) => v.id === entry.variantId)
+            : undefined;
+        const currentStock = variant ? Number(variant.stock) || 0 : Number(prod.stock) || 0;
+        const previouslyAllocated = oldQtyMap.get(key) || 0;
+        const availableStock = currentStock + previouslyAllocated;
+
+        if (entry.quantity > availableStock) {
+          const itemLabel = variant ? `${prod.name} (${variant.name})` : prod.name;
+          stockIssues.push(
+            `موجودی کالا "${itemLabel}" (${toPersianDigits(availableStock)} ${prod.unit}) کمتر از تعداد فاکتور (${toPersianDigits(entry.quantity)}) است.`
+          );
         }
       });
 
@@ -1045,17 +1137,18 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
       items,
       subtotal,
       totalDiscount,
-      taxRate: taxEnabled ? taxRate : 0,
+      taxRate: taxEnabled ? safeTaxRate : 0,
       taxAmount,
       finalTotal,
       paymentStatus,
       paymentMethod,
       paidAmount: paymentStatus === 'paid' ? finalTotal : paidAmount,
+      dueDate: settings.enableDueDate !== false ? (dueDate.trim() || undefined) : editingInvoice?.dueDate,
       chequeNumber: paymentMethod === 'cheque' ? chequeNumber.trim() : undefined,
       chequeDueDate: paymentMethod === 'cheque' ? chequeDueDate.trim() : undefined,
       chequeName: paymentMethod === 'cheque' ? chequeName.trim() : undefined,
       transferDescription: paymentMethod === 'transfer' ? transferDescription.trim() : undefined,
-      notes: notes.trim(),
+      notes: settings.enableInvoiceNotes !== false ? notes.trim() : (editingInvoice?.notes || ''),
       // ثبت اطلاعات فروشنده رسمی فقط در فاکتور رسمی (یا در صورت ویرایش اختصاصی) تا نام متصدی پیش‌فرض جایگزین کاربر ثبت‌کننده نشود
       sellerName: isOfficialType
         ? (trimmedOfficialSeller || settings.sellerName || settings.storeName)
@@ -1229,7 +1322,12 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
       prev.map((it) => {
         if (it.id === mobileEditingItem.id) {
           const safePrice = Math.max(0, mobileEditUnitPrice);
-          const safeDisc = Math.max(0, mobileEditDiscount);
+          const safeDisc =
+            settings.enableItemDiscount !== false
+              ? Math.max(0, mobileEditDiscount)
+              : isEditing
+              ? it.discount || 0
+              : 0;
           return {
             ...it,
             unitPrice: safePrice,
@@ -3005,77 +3103,108 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                 </div>
 
                 {/* Extra discount */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    تخفیف کلی مازاد روی فاکتور:
-                  </label>
-                  <NumericInput
-                    min={0}
-                    value={extraDiscount || ''}
-                    onChange={(num) => setExtraDiscount(num)}
-                    placeholder="مبلغ تخفیف"
-                    currency={settings.currency}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 text-left focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
+                {settings.enableInvoiceDiscount !== false && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      تخفیف کلی مازاد روی فاکتور:
+                    </label>
+                    <NumericInput
+                      min={0}
+                      value={extraDiscount || ''}
+                      onChange={(num) => setExtraDiscount(num)}
+                      placeholder="مبلغ تخفیف"
+                      currency={settings.currency}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 text-left focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                )}
 
                 {/* Payment Method */}
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
                     روش تسویه:
                   </label>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('cash')}
-                      className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center gap-1 cursor-pointer ${
-                        paymentMethod === 'cash'
-                          ? 'border-blue-500 bg-blue-50 text-blue-800'
-                          : 'border-slate-200 bg-white text-slate-600'
-                      }`}
-                    >
-                      <Banknote className="w-3.5 h-3.5" />
-                      <span>نقدی</span>
-                    </button>
+                  <div className={`grid gap-1.5 ${enabledPaymentMethods.length >= 4 ? 'grid-cols-3 sm:grid-cols-5' : enabledPaymentMethods.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                    {settings.enableCashPayment !== false && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('cash')}
+                        className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center gap-1 cursor-pointer ${
+                          paymentMethod === 'cash'
+                            ? 'border-blue-500 bg-blue-50 text-blue-800'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <Banknote className="w-3.5 h-3.5" />
+                        <span>نقدی</span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('pos')}
-                      className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center gap-1 cursor-pointer ${
-                        paymentMethod === 'pos'
-                          ? 'border-blue-500 bg-blue-50 text-blue-800'
-                          : 'border-slate-200 bg-white text-slate-600'
-                      }`}
-                    >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>کارتخوان</span>
-                    </button>
+                    {settings.enablePosPayment !== false && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('pos')}
+                        className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center gap-1 cursor-pointer ${
+                          paymentMethod === 'pos'
+                            ? 'border-blue-500 bg-blue-50 text-blue-800'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>کارتخوان</span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('cheque')}
-                      className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center gap-1 cursor-pointer ${
-                        paymentMethod === 'cheque'
-                          ? 'border-blue-500 bg-blue-50 text-blue-800'
-                          : 'border-slate-200 bg-white text-slate-600'
-                      }`}
-                    >
-                      <Landmark className="w-3.5 h-3.5" />
-                      <span>چک صیاد</span>
-                    </button>
+                    {settings.enableChequePayment !== false && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('cheque')}
+                        className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center gap-1 cursor-pointer ${
+                          paymentMethod === 'cheque'
+                            ? 'border-blue-500 bg-blue-50 text-blue-800'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <Landmark className="w-3.5 h-3.5" />
+                        <span>چک صیاد</span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('transfer')}
-                      className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center gap-1 cursor-pointer ${
-                        paymentMethod === 'transfer'
-                          ? 'border-blue-500 bg-blue-50 text-blue-800'
-                          : 'border-slate-200 bg-white text-slate-600'
-                      }`}
-                    >
-                      <ArrowUpDown className="w-3.5 h-3.5" />
-                      <span>حواله</span>
-                    </button>
+                    {settings.enableTransferPayment !== false && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('transfer')}
+                        className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center gap-1 cursor-pointer ${
+                          paymentMethod === 'transfer'
+                            ? 'border-blue-500 bg-blue-50 text-blue-800'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <ArrowUpDown className="w-3.5 h-3.5" />
+                        <span>حواله</span>
+                      </button>
+                    )}
+
+                    {settings.enableCreditPayment !== false && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod('credit');
+                          if (!editingInvoice && paymentStatus === 'paid') {
+                            setPaymentStatus('unpaid');
+                            setPaidAmount(0);
+                          }
+                        }}
+                        className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center gap-1 cursor-pointer ${
+                          paymentMethod === 'credit'
+                            ? 'border-blue-500 bg-blue-50 text-blue-800'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>نسیه</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -3149,6 +3278,22 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                   </div>
                 )}
 
+                {/* Invoice Due Date (if enableDueDate !== false) */}
+                {settings.enableDueDate !== false && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      تاریخ سررسید تسویه فاکتور (اختیاری):
+                    </label>
+                    <input
+                      type="text"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      placeholder="مثلاً ۱۴۰۵/۰۹/۳۰"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 text-center focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+
                 {/* Cheque Info if Cheque */}
                 {paymentMethod === 'cheque' && (
                   <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2 text-xs">
@@ -3180,33 +3325,35 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                 )}
 
                 {/* Notes */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-[11px] font-bold text-slate-700">
-                      توضیحات و یادداشت فاکتور:
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleFormatAllLinesWithBullet}
-                      className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 cursor-pointer hover:underline"
-                      title="افزودن بولت (•) به تمام خطوط توضیحات"
-                    >
-                      <span>• بولت‌گذاری خطوط</span>
-                    </button>
+                {settings.enableInvoiceNotes !== false && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        توضیحات و یادداشت فاکتور:
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleFormatAllLinesWithBullet}
+                        className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 cursor-pointer hover:underline"
+                        title="افزودن بولت (•) به تمام خطوط توضیحات"
+                      >
+                        <span>• بولت‌گذاری خطوط</span>
+                      </button>
+                    </div>
+                    <textarea
+                      value={notes}
+                      onChange={handleNotesChange}
+                      onKeyDown={handleNotesKeyDown}
+                      onFocus={handleNotesFocus}
+                      rows={2}
+                      placeholder="• هر توضیح را بنویسید؛ با فشردن Enter بولت جدید در اول خط بعد درج می‌شود..."
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none leading-relaxed"
+                    />
+                    <div className="flex items-center justify-between mt-1 text-[10px] text-slate-400">
+                      <span>💡 با فشردن Enter در اول هر خط به طور خودکار علامت بولت (•) قرار داده می‌شود.</span>
+                    </div>
                   </div>
-                  <textarea
-                    value={notes}
-                    onChange={handleNotesChange}
-                    onKeyDown={handleNotesKeyDown}
-                    onFocus={handleNotesFocus}
-                    rows={2}
-                    placeholder="• هر توضیح را بنویسید؛ با فشردن Enter بولت جدید در اول خط بعد درج می‌شود..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none leading-relaxed"
-                  />
-                  <div className="flex items-center justify-between mt-1 text-[10px] text-slate-400">
-                    <span>💡 با فشردن Enter در اول هر خط به طور خودکار علامت بولت (•) قرار داده می‌شود.</span>
-                  </div>
-                </div>
+                )}
 
                 {/* Final Action Buttons */}
                 <div className="space-y-2 pt-2 border-t border-slate-100">
@@ -4648,23 +4795,25 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
 
             <div className="space-y-3">
               {/* Proforma Switcher */}
-              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-extrabold text-slate-900 block">حالت پیش‌فاکتور</span>
-                  <span className="text-[10px] text-slate-500">عدم کسر از موجودی انبار تا تایید مشتری</span>
+              {settings.enableProforma !== false && (
+                <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-extrabold text-slate-900 block">حالت پیش‌فاکتور</span>
+                    <span className="text-[10px] text-slate-500">عدم کسر از موجودی انبار تا تایید مشتری</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleProforma(!isProforma)}
+                    className={`px-3 py-1.5 rounded-xl font-extrabold text-xs transition-colors ${
+                      isProforma
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                    }`}
+                  >
+                    {isProforma ? 'فعال (پیش‌فاکتور)' : 'فاکتور قطعی فروش'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleProforma(!isProforma)}
-                  className={`px-3 py-1.5 rounded-xl font-extrabold text-xs transition-colors ${
-                    isProforma
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                  }`}
-                >
-                  {isProforma ? 'فعال (پیش‌فاکتور)' : 'فاکتور قطعی فروش'}
-                </button>
-              </div>
+              )}
 
               {/* Number and Date */}
               <div className="grid grid-cols-2 gap-2.5">
@@ -4718,61 +4867,55 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   قالب چاپ فاکتور:
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectInvoiceType('standard')}
-                    className={`py-2 px-1 text-center rounded-xl text-xs font-bold border transition-colors ${
-                      invoiceType === 'standard'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    استاندارد
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectInvoiceType('official')}
-                    className={`py-2 px-1 text-center rounded-xl text-xs font-bold border transition-colors ${
-                      invoiceType === 'official'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    رسمی دارایی
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectInvoiceType('simple')}
-                    className={`py-2 px-1 text-center rounded-xl text-xs font-bold border transition-colors ${
-                      invoiceType === 'simple'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    ساده و خوانا
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectInvoiceType('thermal')}
-                    className={`py-2 px-1 text-center rounded-xl text-xs font-bold border transition-colors ${
-                      invoiceType === 'thermal'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    حرارتی فیش
-                  </button>
-                </div>
+                {(() => {
+                  const templateOptions: Array<{ id: 'standard' | 'official' | 'simple' | 'thermal'; label: string; enabled: boolean }> = [
+                    { id: 'standard', label: 'استاندارد', enabled: settings.enableStandardTemplate !== false },
+                    { id: 'official', label: 'رسمی دارایی', enabled: settings.enableOfficialTemplate !== false },
+                    { id: 'simple', label: 'ساده و خوانا', enabled: settings.enableSimpleTemplate !== false },
+                    { id: 'thermal', label: 'حرارتی فیش', enabled: settings.enableThermalTemplate !== false },
+                  ];
+                  const visibleTemplates = templateOptions.filter((t) => t.enabled || invoiceType === t.id);
+                  const listToShow = visibleTemplates.length > 0 ? visibleTemplates : templateOptions;
+                  return (
+                    <div className={`grid gap-2 ${listToShow.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' : listToShow.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                      {listToShow.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => handleSelectInvoiceType(tpl.id)}
+                          className={`py-2 px-1 text-center rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                            invoiceType === tpl.id
+                              ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 {invoiceType === 'official' && (
-                  <div className="mt-2 p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-950 flex items-center justify-between">
+                  <div className={`mt-2 p-2.5 border rounded-xl text-xs flex items-center justify-between gap-2 ${
+                    autoApplyOfficialTax && taxEnabled
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}>
                     <div className="flex items-center gap-1.5 font-bold">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>قالب رسمی: مالیات بر ارزش افزوده به صورت خودکار به فاکتور افزوده شد.</span>
+                      <CheckCircle2 className={`w-4 h-4 shrink-0 ${autoApplyOfficialTax && taxEnabled ? 'text-emerald-600' : 'text-slate-400'}`} />
+                      <span>
+                        {autoApplyOfficialTax && taxEnabled
+                          ? 'قالب رسمی: مالیات بر ارزش افزوده به صورت خودکار به فاکتور افزوده شد.'
+                          : !autoApplyOfficialTax
+                          ? 'قالب رسمی انتخاب شده (افزودن خودکار مالیات در تنظیمات غیرفعال است).'
+                          : 'قالب رسمی فعال است (مالیات به صورت دستی خاموش شده است).'}
+                      </span>
                     </div>
-                    <span className="text-[11px] font-black bg-emerald-600 text-white px-2 py-0.5 rounded-md">
-                      {toPersianDigits(taxRate)}٪
+                    <span className={`text-[11px] font-black px-2 py-0.5 rounded-md shrink-0 ${
+                      taxEnabled ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
+                    }`}>
+                      {taxEnabled ? `${toPersianDigits(safeTaxRate)}٪` : '۰٪'}
                     </span>
                   </div>
                 )}
@@ -4784,14 +4927,17 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                   <div>
                     <span className="text-xs font-extrabold text-slate-900 block">مالیات بر ارزش افزوده</span>
                     <span className="text-[10px] text-slate-500">
-                      {taxEnabled ? `نرخ اعمال شده: ${toPersianDigits(taxRate)}٪` : 'غیرفعال'}
+                      {taxEnabled ? `نرخ اعمال شده: ${toPersianDigits(safeTaxRate)}٪` : 'غیرفعال'}
                     </span>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer">
                     <input
                       type="checkbox"
                       checked={taxEnabled}
-                      onChange={(e) => setTaxEnabled(e.target.checked)}
+                      onChange={(e) => {
+                        setTaxEnabled(e.target.checked);
+                        setWasAutoTaxApplied(false);
+                      }}
                       className="sr-only peer"
                     />
                     <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
@@ -4807,15 +4953,23 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                         min="0"
                         max="100"
                         step="0.5"
-                        value={taxRate}
-                        onChange={(e) => setTaxRate(parseFloat(e.target.value) || 0)}
+                        value={safeTaxRate}
+                        onChange={(e) => {
+                          const parsed = parseFloat(e.target.value);
+                          const next = Math.min(100, Math.max(0, Number.isNaN(parsed) ? 0 : parsed));
+                          setTaxRate(next);
+                          setWasAutoTaxApplied(false);
+                        }}
                         className="w-16 bg-white border border-slate-300 rounded-lg px-2 py-1 text-center font-black text-xs text-slate-900 outline-none focus:border-emerald-500"
                       />
                       <span className="text-xs font-bold text-slate-600">٪</span>
-                      {taxRate !== officialTaxPercent && (
+                      {safeTaxRate !== officialTaxPercent && (
                         <button
                           type="button"
-                          onClick={() => setTaxRate(officialTaxPercent)}
+                          onClick={() => {
+                            setTaxRate(officialTaxPercent);
+                            setWasAutoTaxApplied(false);
+                          }}
                           className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-1 rounded hover:bg-emerald-100 cursor-pointer"
                           title={`بازنشانی به درصد رسمی مصوب (${toPersianDigits(officialTaxPercent)}٪)`}
                         >
@@ -4892,19 +5046,21 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
             </div>
 
             {/* Extra Discount Input */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                تخفیف کلی مازاد روی فاکتور:
-              </label>
-              <NumericInput
-                min={0}
-                value={extraDiscount || ''}
-                onChange={(num) => setExtraDiscount(num)}
-                placeholder="مبلغ تخفیف مازاد"
-                currency={settings.currency}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 text-left focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
-            </div>
+            {settings.enableInvoiceDiscount !== false && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  تخفیف کلی مازاد روی فاکتور:
+                </label>
+                <NumericInput
+                  min={0}
+                  value={extraDiscount || ''}
+                  onChange={(num) => setExtraDiscount(num)}
+                  placeholder="مبلغ تخفیف مازاد"
+                  currency={settings.currency}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 text-left focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+            )}
 
             {/* Payment Method Selector */}
             <div>
@@ -4912,145 +5068,196 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                 روش پرداخت / تسویه:
               </label>
               <div id="checkout-payment-methods-grid" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('cash')}
-                  className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                    paymentMethod === 'cash'
-                      ? 'border-blue-600 bg-blue-50/80 text-blue-950 shadow-xs ring-1 ring-blue-500/20'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                        paymentMethod === 'cash'
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
-                      }`}
-                    >
-                      <Banknote className="w-5 h-5" />
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">پرداخت نقدی</span>
-                      <span className="text-[11px] text-slate-500 font-medium truncate">دریافت وجه نقد فوری</span>
-                    </div>
-                  </div>
-                  <div
-                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                {settings.enableCashPayment !== false && (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('cash')}
+                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
                       paymentMethod === 'cash'
-                        ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-slate-300 bg-slate-50'
+                        ? 'border-blue-600 bg-blue-50/80 text-blue-950 shadow-xs ring-1 ring-blue-500/20'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
                     }`}
                   >
-                    {paymentMethod === 'cash' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('pos')}
-                  className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                    paymentMethod === 'pos'
-                      ? 'border-blue-600 bg-blue-50/80 text-blue-950 shadow-xs ring-1 ring-blue-500/20'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                          paymentMethod === 'cash'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+                        }`}
+                      >
+                        <Banknote className="w-5 h-5" />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">پرداخت نقدی</span>
+                        <span className="text-[11px] text-slate-500 font-medium truncate">دریافت وجه نقد فوری</span>
+                      </div>
+                    </div>
                     <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                        paymentMethod === 'pos'
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                        paymentMethod === 'cash'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-slate-50'
                       }`}
                     >
-                      <CreditCard className="w-5 h-5" />
+                      {paymentMethod === 'cash' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                     </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">کارتخوان (POS)</span>
-                      <span className="text-[11px] text-slate-500 font-medium truncate">پایانه فروشگاهی</span>
-                    </div>
-                  </div>
-                  <div
-                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                  </button>
+                )}
+
+                {settings.enablePosPayment !== false && (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('pos')}
+                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
                       paymentMethod === 'pos'
-                        ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-slate-300 bg-slate-50'
+                        ? 'border-blue-600 bg-blue-50/80 text-blue-950 shadow-xs ring-1 ring-blue-500/20'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
                     }`}
                   >
-                    {paymentMethod === 'pos' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('cheque')}
-                  className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                    paymentMethod === 'cheque'
-                      ? 'border-blue-600 bg-blue-50/80 text-blue-950 shadow-xs ring-1 ring-blue-500/20'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                          paymentMethod === 'pos'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+                        }`}
+                      >
+                        <CreditCard className="w-5 h-5" />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">کارتخوان (POS)</span>
+                        <span className="text-[11px] text-slate-500 font-medium truncate">پایانه فروشگاهی</span>
+                      </div>
+                    </div>
                     <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                        paymentMethod === 'cheque'
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                        paymentMethod === 'pos'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-slate-50'
                       }`}
                     >
-                      <Landmark className="w-5 h-5" />
+                      {paymentMethod === 'pos' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                     </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">چک صیادی</span>
-                      <span className="text-[11px] text-slate-500 font-medium truncate">ثبت مشخصات و سررسید</span>
-                    </div>
-                  </div>
-                  <div
-                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                  </button>
+                )}
+
+                {settings.enableChequePayment !== false && (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('cheque')}
+                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
                       paymentMethod === 'cheque'
-                        ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-slate-300 bg-slate-50'
+                        ? 'border-blue-600 bg-blue-50/80 text-blue-950 shadow-xs ring-1 ring-blue-500/20'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
                     }`}
                   >
-                    {paymentMethod === 'cheque' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('transfer')}
-                  className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                    paymentMethod === 'transfer'
-                      ? 'border-blue-600 bg-blue-50/80 text-blue-950 shadow-xs ring-1 ring-blue-500/20'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                          paymentMethod === 'cheque'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+                        }`}
+                      >
+                        <Landmark className="w-5 h-5" />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">چک صیادی</span>
+                        <span className="text-[11px] text-slate-500 font-medium truncate">ثبت مشخصات و سررسید</span>
+                      </div>
+                    </div>
                     <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                        paymentMethod === 'transfer'
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                        paymentMethod === 'cheque'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-slate-50'
                       }`}
                     >
-                      <ArrowUpDown className="w-5 h-5" />
+                      {paymentMethod === 'cheque' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                     </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">کارت به کارت / حواله</span>
-                      <span className="text-[11px] text-slate-500 font-medium truncate">انتقال وجه و شماره پیگیری</span>
-                    </div>
-                  </div>
-                  <div
-                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                  </button>
+                )}
+
+                {settings.enableTransferPayment !== false && (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('transfer')}
+                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
                       paymentMethod === 'transfer'
-                        ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-slate-300 bg-slate-50'
+                        ? 'border-blue-600 bg-blue-50/80 text-blue-950 shadow-xs ring-1 ring-blue-500/20'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
                     }`}
                   >
-                    {paymentMethod === 'transfer' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                  </div>
-                </button>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                          paymentMethod === 'transfer'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+                        }`}
+                      >
+                        <ArrowUpDown className="w-5 h-5" />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">کارت به کارت / حواله</span>
+                        <span className="text-[11px] text-slate-500 font-medium truncate">انتقال وجه و شماره پیگیری</span>
+                      </div>
+                    </div>
+                    <div
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                        paymentMethod === 'transfer'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-slate-50'
+                      }`}
+                    >
+                      {paymentMethod === 'transfer' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                    </div>
+                  </button>
+                )}
+
+                {settings.enableCreditPayment !== false && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod('credit');
+                      if (!editingInvoice && paymentStatus === 'paid') {
+                        setPaymentStatus('unpaid');
+                        setPaidAmount(0);
+                      }
+                    }}
+                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
+                      paymentMethod === 'credit'
+                        ? 'border-blue-600 bg-blue-50/80 text-blue-950 shadow-xs ring-1 ring-blue-500/20'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                          paymentMethod === 'credit'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+                        }`}
+                      >
+                        <Calendar className="w-5 h-5" />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">حساب دفتری / نسیه</span>
+                        <span className="text-[11px] text-slate-500 font-medium truncate">ثبت در حساب مشتری و تسویه آتی</span>
+                      </div>
+                    </div>
+                    <div
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                        paymentMethod === 'credit'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-slate-50'
+                      }`}
+                    >
+                      {paymentMethod === 'credit' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                    </div>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -5125,6 +5332,22 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
               </div>
             )}
 
+            {/* Invoice Due Date (if enableDueDate !== false) */}
+            {settings.enableDueDate !== false && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  تاریخ سررسید تسویه فاکتور (اختیاری):
+                </label>
+                <input
+                  type="text"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  placeholder="مثلاً ۱۴۰۵/۰۹/۳۰"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 text-center focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+            )}
+
             {/* If Cheque: Cheque Details */}
             {paymentMethod === 'cheque' && (
               <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-2">
@@ -5156,33 +5379,35 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
             )}
 
             {/* Notes */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  توضیحات و یادداشت فاکتور:
-                </label>
-                <button
-                  type="button"
-                  onClick={handleFormatAllLinesWithBullet}
-                  className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 cursor-pointer hover:underline"
-                  title="افزودن بولت (•) به تمام خطوط توضیحات"
-                >
-                  <span>• بولت‌گذاری خطوط</span>
-                </button>
+            {settings.enableInvoiceNotes !== false && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    توضیحات و یادداشت فاکتور:
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleFormatAllLinesWithBullet}
+                    className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 cursor-pointer hover:underline"
+                    title="افزودن بولت (•) به تمام خطوط توضیحات"
+                  >
+                    <span>• بولت‌گذاری خطوط</span>
+                  </button>
+                </div>
+                <textarea
+                  value={notes}
+                  onChange={handleNotesChange}
+                  onKeyDown={handleNotesKeyDown}
+                  onFocus={handleNotesFocus}
+                  rows={3}
+                  placeholder="• هر توضیح را بنویسید؛ با زدن Enter در آغاز هر خط بولت (•) قرار داده می‌شود..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none leading-relaxed"
+                />
+                <p className="mt-1 text-[10px] text-slate-400">
+                  💡 با فشردن کلید Enter، به طور خودکار در اول هر خط یک بولت (•) گذاشته می‌شود.
+                </p>
               </div>
-              <textarea
-                value={notes}
-                onChange={handleNotesChange}
-                onKeyDown={handleNotesKeyDown}
-                onFocus={handleNotesFocus}
-                rows={3}
-                placeholder="• هر توضیح را بنویسید؛ با زدن Enter در آغاز هر خط بولت (•) قرار داده می‌شود..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none leading-relaxed"
-              />
-              <p className="mt-1 text-[10px] text-slate-400">
-                💡 با فشردن کلید Enter، به طور خودکار در اول هر خط یک بولت (•) گذاشته می‌شود.
-              </p>
-            </div>
+            )}
 
             {/* Actions: Save & Print vs Save */}
             <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
@@ -5330,35 +5555,37 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
             </div>
 
             {/* Discount Input */}
-            <div className="space-y-1">
-              <label className="block text-xs font-bold text-slate-700">
-                تخفیف این ردیف (اختیاری):
-              </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={mobileEditDiscount ? toPersianDigits(mobileEditDiscount) : ''}
-                  onChange={(e) => {
-                    const clean = toEnglishDigits(e.target.value).replace(/\D/g, '');
-                    setMobileEditDiscount(clean ? parseInt(clean, 10) : 0);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSaveMobileEditItem();
-                    }
-                  }}
-                  onFocus={(e) => e.target.select()}
-                  placeholder="۰"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 text-left font-mono"
-                  dir="ltr"
-                />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-bold pointer-events-none">
-                  {settings.currency || 'تومان'}
-                </span>
+            {settings.enableItemDiscount !== false && (
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-700">
+                  تخفیف این ردیف (اختیاری):
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={mobileEditDiscount ? toPersianDigits(mobileEditDiscount) : ''}
+                    onChange={(e) => {
+                      const clean = toEnglishDigits(e.target.value).replace(/\D/g, '');
+                      setMobileEditDiscount(clean ? parseInt(clean, 10) : 0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveMobileEditItem();
+                      }
+                    }}
+                    onFocus={(e) => e.target.select()}
+                    placeholder="۰"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 text-left font-mono"
+                    dir="ltr"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-bold pointer-events-none">
+                    {settings.currency || 'تومان'}
+                  </span>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Total Preview */}
             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between text-xs">
@@ -6039,37 +6266,39 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
               </button>
 
               {/* Option 2: پیش‌فاکتور (پیش‌نویس) */}
-              <button
-                type="button"
-                onClick={() => handleConfirmSaveWithType(true, saveTypePromptModal.shouldPrint)}
-                className={`w-full text-right p-4 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 group cursor-pointer shadow-xs active:scale-[0.99] ${
-                  isProforma
-                    ? 'border-indigo-500 bg-indigo-50/80 hover:bg-indigo-100/90'
-                    : 'border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50/40'
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0 group-hover:scale-105 transition-transform">
-                    <FileText className="w-6 h-6 stroke-[2.2]" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-black text-slate-900 text-sm sm:text-base">
-                        ثبت به عنوان پیش‌فاکتور
-                      </span>
-                      {isProforma && (
-                        <span className="text-[10px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-bold">
-                          پیش‌فرض
-                        </span>
-                      )}
+              {settings.enableProforma !== false && (
+                <button
+                  type="button"
+                  onClick={() => handleConfirmSaveWithType(true, saveTypePromptModal.shouldPrint)}
+                  className={`w-full text-right p-4 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 group cursor-pointer shadow-xs active:scale-[0.99] ${
+                    isProforma
+                      ? 'border-indigo-500 bg-indigo-50/80 hover:bg-indigo-100/90'
+                      : 'border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50/40'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0 group-hover:scale-105 transition-transform">
+                      <FileText className="w-6 h-6 stroke-[2.2]" />
                     </div>
-                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                      پیش‌نویس استعلام قیمت؛ بدون اعمال در حسابداری و بدون کسر از موجودی انبار
-                    </p>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-black text-slate-900 text-sm sm:text-base">
+                          ثبت به عنوان پیش‌فاکتور
+                        </span>
+                        {isProforma && (
+                          <span className="text-[10px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-bold">
+                            پیش‌فرض
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        پیش‌نویس استعلام قیمت؛ بدون اعمال در حسابداری و بدون کسر از موجودی انبار
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <ChevronLeft className="w-5 h-5 text-indigo-700 shrink-0 group-hover:-translate-x-1 transition-transform" />
-              </button>
+                  <ChevronLeft className="w-5 h-5 text-indigo-700 shrink-0 group-hover:-translate-x-1 transition-transform" />
+                </button>
+              )}
             </div>
 
             {/* Cancel Button */}

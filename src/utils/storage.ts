@@ -635,7 +635,7 @@ const initialInboundReceipts: InboundReceipt[] = [];
 const initialMovements: StockMovement[] = [];
 
 const initialSettings: StoreSettings = {
-  appName: 'سیستم فاکتور و انبارداری',
+  appName: 'مافی',
   showStoreEditionBadge: true,
   storeName: 'بازرگانی و سیستم‌های دیجیتال سپهر',
   tagline: 'توزیع‌کننده مستقیم کالای دیجیتال، تجهیزات اداری و شبکه',
@@ -654,6 +654,11 @@ const initialSettings: StoreSettings = {
   enableInventory: true,
   enableCustomers: true,
   enableReports: true,
+  enablePurchases: true,
+  enablePayments: true,
+  enableProforma: true,
+  enableDirectTransfers: true,
+  webInvoiceEnabled: true,
   showLowStockAlerts: true,
   showHeaderClock: true,
 
