@@ -26,3 +26,4 @@ reset-admin.sh
 docker-compose.yml
 Dockerfile
 .dockerignore
+.github

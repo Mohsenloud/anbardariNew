@@ -6,6 +6,7 @@ export DOCKER_BUILDKIT=1
 export COMPOSE_DOCKER_CLI_BUILD=1
 
 SKIP_PULL=0
+LOCAL_BUILD=0
 NO_CACHE_FLAG=""
 FORWARD_ARGS=()
 
@@ -14,8 +15,13 @@ for arg in "$@"; do
     --skip-pull)
       SKIP_PULL=1
       ;;
+    --build|--local-build)
+      LOCAL_BUILD=1
+      FORWARD_ARGS+=("$arg")
+      ;;
     --no-cache|--fresh)
       NO_CACHE_FLAG="--no-cache"
+      LOCAL_BUILD=1
       FORWARD_ARGS+=("$arg")
       ;;
     *)
@@ -137,7 +143,7 @@ fi
 ls -1t ./data/backups/pre_deploy_*.json 2>/dev/null | tail -n +11 | xargs -r rm -f || true
 ls -1t ./data/backups/pre_deploy_pg_*.sql.gz 2>/dev/null | tail -n +11 | xargs -r rm -f || true
 
-# ۶. اطمینان از آماده بودن PostgreSQL و ساخت سریع نسخه جدید اپلیکیشن (با کش لایه‌ها)
+# ۶. اطمینان از آماده بودن PostgreSQL و دریافت ایمیج آماده از گیت‌هاب (یا بیلد محلی در صورت نیاز)
 if ! docker ps --format '{{.Names}}' | grep -qx 'mana_postgres_db'; then
   echo "🐘 در حال راه‌اندازی پایگاه‌داده PostgreSQL..."
   docker compose up -d postgres
@@ -145,11 +151,47 @@ else
   echo "🐘 پایگاه‌داده PostgreSQL در حال اجراست (آماده)."
 fi
 
-echo "🔨 در حال بیلد سریع نسخه جدید سامانه (فرانت‌اند + سرور)..."
-if [ -n "$NO_CACHE_FLAG" ]; then
-  docker compose build --no-cache app
-else
-  docker compose build app
+APP_IMAGE_ENV=$(read_env_var "APP_IMAGE" "")
+TARGET_IMAGE=""
+
+if [ "$LOCAL_BUILD" -eq 0 ]; then
+  if [ -n "$APP_IMAGE_ENV" ]; then
+    TARGET_IMAGE="$APP_IMAGE_ENV"
+  elif [ -d ".git" ]; then
+    ORIGIN_URL=$(git config --get remote.origin.url 2>/dev/null || true)
+    REPO_SLUG=$(printf '%s\n' "$ORIGIN_URL" | sed -E 's#/*$##; s#\.git$##' | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | tr '[:upper:]' '[:lower:]' || true)
+    if echo "$REPO_SLUG" | grep -Eq '^[^/]+/[^/]+$'; then
+      HEAD_SHA7=$(git rev-parse HEAD 2>/dev/null | cut -c1-7 || true)
+      if [ -n "$HEAD_SHA7" ]; then
+        TARGET_IMAGE="ghcr.io/${REPO_SLUG}:${HEAD_SHA7}"
+      else
+        TARGET_IMAGE="ghcr.io/${REPO_SLUG}:latest"
+      fi
+    fi
+  fi
+fi
+
+PULLED_OK=0
+if [ "$LOCAL_BUILD" -eq 0 ] && [ -n "$TARGET_IMAGE" ]; then
+  echo "📦 در حال دریافت ایمیج آماده از GitHub Registry (${TARGET_IMAGE})..."
+  if docker pull "$TARGET_IMAGE"; then
+    export APP_IMAGE="$TARGET_IMAGE"
+    PULLED_OK=1
+    echo "✅ ایمیج آماده با موفقیت دریافت شد (بدون نیاز به بیلد سنگین روی VPS)."
+  fi
+fi
+
+if [ "$PULLED_OK" -eq 0 ]; then
+  unset APP_IMAGE || true
+  if [ "$LOCAL_BUILD" -eq 0 ] && [ -n "$TARGET_IMAGE" ]; then
+    echo "⚠️ دریافت ایمیج آماده از گیت‌هاب انجام نشد (احتمالاً مخزن Private است و نیاز به docker login ghcr.io دارد یا بیلد GitHub Actions هنوز تمام نشده است)."
+  fi
+  echo "🔨 در حال بیلد محلی نسخه جدید سامانه (فرانت‌اند + سرور)..."
+  if [ -n "$NO_CACHE_FLAG" ]; then
+    docker compose build --no-cache app
+  else
+    docker compose build app
+  fi
 fi
 
 echo "⚡ در حال جایگزینی و اجرای کانتینر جدید اپلیکیشن..."
@@ -192,8 +234,9 @@ for i in $(seq 1 15); do
   sleep 1
 done
 
-# ۹. پاکسازی ایمیج‌های بلااستفاده قدیمی جهت آزادسازی فضای دیسک VPS
+# ۹. پاکسازی ایمیج‌های بلااستفاده قدیمی و محدودسازی کش بیلد جهت حفظ فضای دیسک ۲۰ گیگابایتی VPS
 docker image prune -f >/dev/null 2>&1 || true
+docker builder prune --keep-storage=1500MB -f >/dev/null 2>&1 || true
 
 echo "====================================================="
 if [ "$HEALTH_OK" -eq 1 ]; then
