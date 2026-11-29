@@ -182,6 +182,11 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
     return matchesSearch && matchesStatus && matchesCreator;
   });
 
+  const getInvoiceRemainingDebt = (inv: PurchaseInvoice): number => {
+    if (inv.paymentStatus === 'paid') return 0;
+    return Math.max(0, (inv.finalTotal || 0) - (inv.paidAmount || 0));
+  };
+
   const totalPurchasesAmount = purchaseInvoices.reduce((sum, inv) => sum + inv.finalTotal, 0);
   const serviceInvoicesCount = purchaseInvoices.filter((inv) => hasServicePurchaseItems(inv, products)).length;
   const totalServicesSpent = purchaseInvoices.reduce((sum, inv) => {
@@ -192,7 +197,10 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
   }, 0);
   const pendingReceiptCount = purchaseInvoices.filter((inv) => inv.status === 'pending_receipt').length;
   const discrepancyCount = purchaseInvoices.filter((inv) => inv.status === 'has_discrepancy').length;
-  const unpaidCount = purchaseInvoices.filter((inv) => inv.paymentStatus !== 'paid').length;
+  const unpaidCount = purchaseInvoices.filter((inv) => getInvoiceRemainingDebt(inv) > 0).length;
+  const totalRemainingDebtAll = purchaseInvoices.reduce((sum, inv) => sum + getInvoiceRemainingDebt(inv), 0);
+  const totalFilteredAmount = filteredInvoices.reduce((sum, inv) => sum + (inv.finalTotal || 0), 0);
+  const totalFilteredRemainingDebt = filteredInvoices.reduce((sum, inv) => sum + getInvoiceRemainingDebt(inv), 0);
 
   // Per-Product Purchase Report Aggregation
   const productPurchaseStats = useMemo(() => {
@@ -442,9 +450,10 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
             </div>
 
             <div className="col-span-2 sm:col-span-1 bg-white p-3 rounded-2xl border border-rose-200 shadow-2xs flex sm:block items-center justify-between">
-              <div className="text-[11px] text-rose-700">تسویه نشده / نسیه:</div>
-              <div className="text-xs sm:text-sm font-black text-rose-900 font-mono sm:mt-0.5">
-                {toPersianDigits(unpaidCount)} <span className="text-[10px] font-normal">فاکتور</span>
+              <div className="text-[11px] text-rose-700">مانده بدهی به فروشندگان:</div>
+              <div className="text-xs sm:text-sm font-black text-rose-900 font-mono tabular-nums sm:mt-0.5">
+                {toPersianDigits(formatPrice(totalRemainingDebtAll))}{' '}
+                <span className="text-[10px] font-normal">تومان ({toPersianDigits(unpaidCount)} فاکتور)</span>
               </div>
             </div>
           </div>
@@ -913,7 +922,7 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
                 const isPending = inv.status === 'pending_receipt';
                 const isPaid = inv.paymentStatus === 'paid';
                 const isPartial = inv.paymentStatus === 'partial';
-                const remainingDebt = Math.max(0, (inv.finalTotal || 0) - (inv.paidAmount || 0));
+                const remainingDebt = getInvoiceRemainingDebt(inv);
                 const isServiceOnly = isPureServicePurchaseInvoice(inv, products);
                 const hasServices = hasServicePurchaseItems(inv, products);
 
@@ -1007,9 +1016,13 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
                           >
                             {isPaid ? 'تسویه شده' : isPartial ? 'بیعانه / بخشی' : 'نسیه / پرداخت‌نشده'}
                           </span>
-                          {!isPaid && remainingDebt > 0 && (
-                            <span className="text-[10px] font-mono font-bold text-rose-600">
-                              مانده: {toPersianDigits(formatPrice(remainingDebt))} ت
+                          {remainingDebt > 0 ? (
+                            <span className="text-[10px] font-mono tabular-nums font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded-md border border-rose-200">
+                              مانده بدهی: {toPersianDigits(formatPrice(remainingDebt))} ت
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-emerald-700">
+                              مانده بدهی: ۰ تومان
                             </span>
                           )}
                         </div>
@@ -1119,10 +1132,16 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
                         <span>اقلام</span>
                       </div>
                     </th>
-                    <th className="py-2.5 px-3 font-bold text-left w-44">
+                    <th className="py-2.5 px-3 font-bold text-left w-40">
                       <div className="flex items-center justify-end gap-1.5">
                         <CreditCard className="w-3.5 h-3.5 text-slate-400" />
                         <span>مبلغ و تسویه</span>
+                      </div>
+                    </th>
+                    <th className="py-2.5 px-3 font-bold text-left w-40" title="مانده بدهی به فروشنده / تامین‌کننده">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
+                        <span>مانده بدهی</span>
                       </div>
                     </th>
                     <th className="py-2.5 px-2 font-bold text-center w-20" title="وضعیت رسید ورود انبار / خدمات">
@@ -1144,7 +1163,7 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
                     const isPartial = inv.paymentStatus === 'partial';
                     const isServiceOnly = isPureServicePurchaseInvoice(inv, products);
                     const hasServices = hasServicePurchaseItems(inv, products);
-                    const remainingDebt = Math.max(0, (inv.finalTotal || 0) - (inv.paidAmount || 0));
+                    const remainingDebt = getInvoiceRemainingDebt(inv);
 
                     const itemsTooltip = inv.items && inv.items.length > 0
                       ? inv.items.map((i, idx) => `${toPersianDigits(idx + 1)}. ${i.productName} (${toPersianDigits(i.quantity)} ${i.unit || ''})`).join('\n')
@@ -1270,6 +1289,52 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
                           </div>
                         </td>
 
+                        {/* Remaining Debt to Seller (مانده بدهی به فروشنده) */}
+                        <td className="py-2.5 px-3 text-left whitespace-nowrap">
+                          {remainingDebt > 0 ? (
+                            <div className="flex flex-col items-end">
+                              <button
+                                type="button"
+                                disabled={!canSettlePurchase}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (canSettlePurchase) {
+                                    handleOpenSettleModal(inv);
+                                  }
+                                }}
+                                title={
+                                  canSettlePurchase
+                                    ? `بدهی به ${inv.supplierName || 'فروشنده'}: ${toPersianDigits(formatPrice(remainingDebt))} تومان — کلیک برای ثبت پرداخت`
+                                    : `مانده بدهی به ${inv.supplierName || 'فروشنده'}: ${toPersianDigits(formatPrice(remainingDebt))} تومان`
+                                }
+                                className={`inline-flex items-center gap-1 font-mono tabular-nums font-black text-xs px-2 py-0.5 rounded-lg border transition-colors ${
+                                  isPartial
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                                } ${canSettlePurchase ? 'cursor-pointer' : 'cursor-default'}`}
+                              >
+                                <span>{toPersianDigits(formatPrice(remainingDebt))}</span>
+                                <span className="text-[10px] font-normal opacity-80">ت</span>
+                              </button>
+                              {isPartial && (inv.paidAmount || 0) > 0 && (
+                                <span className="text-[10px] font-mono tabular-nums text-slate-400 mt-0.5">
+                                  پرداختی: {toPersianDigits(formatPrice(inv.paidAmount || 0))} ت
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex justify-end">
+                              <span
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-lg"
+                                title="بدهی این فاکتور به فروشنده به‌طور کامل تسویه شده است"
+                              >
+                                <Check className="w-3 h-3 stroke-[2.5]" />
+                                <span>تسویه</span>
+                              </span>
+                            </div>
+                          )}
+                        </td>
+
                         {/* Warehouse / Service Status Icon Badge */}
                         <td className="py-2.5 px-2 text-center whitespace-nowrap">
                           {isServiceOnly ? (
@@ -1368,6 +1433,24 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
                     );
                   })}
                 </tbody>
+                <tfoot>
+                  <tr className="bg-slate-50 border-t border-slate-200 text-xs font-bold text-slate-700">
+                    <td colSpan={5} className="py-2.5 px-3 text-right">
+                      جمع کل ({toPersianDigits(filteredInvoices.length)} فاکتور نمایش‌داده‌شده)
+                    </td>
+                    <td className="py-2.5 px-3 text-left whitespace-nowrap font-mono tabular-nums font-black text-slate-900">
+                      {toPersianDigits(formatPrice(totalFilteredAmount))}{' '}
+                      <span className="text-[10px] font-normal text-slate-500">تومان</span>
+                    </td>
+                    <td className="py-2.5 px-3 text-left whitespace-nowrap font-mono tabular-nums font-black">
+                      <span className={totalFilteredRemainingDebt > 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                        {toPersianDigits(formatPrice(totalFilteredRemainingDebt))}
+                      </span>{' '}
+                      <span className="text-[10px] font-normal text-slate-500">تومان</span>
+                    </td>
+                    <td colSpan={2} />
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </>
