@@ -20,5 +20,9 @@ tmp
 README.md
 README-DEPLOY-VPS.md
 nginx-vps-host.conf.example
+nginx.conf
 deploy.sh
+reset-admin.sh
 docker-compose.yml
+Dockerfile
+.dockerignore

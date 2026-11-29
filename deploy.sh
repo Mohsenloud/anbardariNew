@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# فعال‌سازی BuildKit برای کش هوشمند لایه‌ها، اجرای موازی مراحل و کاهش چشمگیر زمان بیلد
+export DOCKER_BUILDKIT=1
+export COMPOSE_DOCKER_CLI_BUILD=1
+
 SKIP_PULL=0
 NO_CACHE_FLAG=""
 FORWARD_ARGS=()
@@ -133,11 +137,15 @@ fi
 ls -1t ./data/backups/pre_deploy_*.json 2>/dev/null | tail -n +11 | xargs -r rm -f || true
 ls -1t ./data/backups/pre_deploy_pg_*.sql.gz 2>/dev/null | tail -n +11 | xargs -r rm -f || true
 
-# ۶. اطمینان از آماده بودن PostgreSQL و ساخت نسخه جدید اپلیکیشن
-echo "🐘 بررسی و راه‌اندازی پایگاه‌داده PostgreSQL..."
-docker compose up -d postgres
+# ۶. اطمینان از آماده بودن PostgreSQL و ساخت سریع نسخه جدید اپلیکیشن (با کش لایه‌ها)
+if ! docker ps --format '{{.Names}}' | grep -qx 'mana_postgres_db'; then
+  echo "🐘 در حال راه‌اندازی پایگاه‌داده PostgreSQL..."
+  docker compose up -d postgres
+else
+  echo "🐘 پایگاه‌داده PostgreSQL در حال اجراست (آماده)."
+fi
 
-echo "🔨 در حال بیلد نسخه جدید سامانه (فرانت‌اند + سرور)..."
+echo "🔨 در حال بیلد سریع نسخه جدید سامانه (فرانت‌اند + سرور)..."
 if [ -n "$NO_CACHE_FLAG" ]; then
   docker compose build --no-cache app
 else
@@ -147,23 +155,23 @@ fi
 echo "⚡ در حال جایگزینی و اجرای کانتینر جدید اپلیکیشن..."
 docker compose up -d --force-recreate --no-deps app
 
-# ۷. انتظار تا آماده شدن کانتینر app و سپس بروزرسانی Nginx + پاکسازی کش استاتیک
-echo "⏳ در حال انتظار برای آماده شدن سرویس اپلیکیشن..."
+# ۷. انتظار سریع تا آماده شدن کانتینر app و سپس ریلود Nginx + پاکسازی کش استاتیک
+echo "⏳ در حال بررسی آماده‌شدن سرویس اپلیکیشن..."
 APP_READY=0
-for i in $(seq 1 30); do
+for i in $(seq 1 40); do
   APP_HEALTH=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' mana_factor_app 2>/dev/null || echo "starting")
   if [ "$APP_HEALTH" = "healthy" ]; then
     APP_READY=1
     break
   fi
-  sleep 2
+  sleep 1
 done
 
-echo "🌐 در حال بروزرسانی Nginx و پاکسازی کش استاتیک..."
-docker compose up -d --force-recreate --remove-orphans nginx
+echo "🌐 در حال بروزرسانی و ریلود Nginx و پاکسازی کش استاتیک..."
+docker compose up -d --remove-orphans nginx
 docker exec mana_nginx_proxy sh -c "rm -rf /tmp/nginx_static_cache/* && nginx -s reload" 2>/dev/null || true
 
-# ۸. بررسی سلامت نهایی سرویس از طریق Nginx روی پورت هاست (حداکثر ۳۰ ثانیه)
+# ۸. بررسی سلامت نهایی سرویس از طریق Nginx روی پورت هاست (حداکثر ۱۵ ثانیه)
 echo "🩺 در حال بررسی سلامت سرویس روی http://${CHECK_HOST}:${APP_PORT_VAL}..."
 HEALTH_OK=0
 for i in $(seq 1 15); do
@@ -181,7 +189,7 @@ for i in $(seq 1 15); do
     HEALTH_OK=1
     break
   fi
-  sleep 2
+  sleep 1
 done
 
 # ۹. پاکسازی ایمیج‌های بلااستفاده قدیمی جهت آزادسازی فضای دیسک VPS

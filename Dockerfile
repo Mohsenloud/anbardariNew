@@ -1,17 +1,25 @@
-# Stage 1: Build client and bundle backend server
+# Stage 1: Install production-only dependencies (cached unless package*.json changes)
+FROM node:22-alpine AS prod-deps
+
+WORKDIR /app
+
+COPY package*.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm install --omit=dev --no-audit --no-fund --prefer-offline
+
+# Stage 2: Build client and bundle backend server
 FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Copy package files first so Docker caches node_modules unless package.json changes
 COPY package*.json ./
-RUN npm install --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm \
+    npm install --no-audit --no-fund --prefer-offline
 
-# Copy source files, build frontend + backend bundle, then prune devDependencies
 COPY . .
-RUN npm run build && npm prune --omit=dev
+RUN npm run build
 
-# Stage 2: Fast Production Runner (reuses pruned production node_modules)
+# Stage 3: Fast Production Runner (reuses cached prod-deps; only dist changes on code updates)
 FROM node:22-alpine AS runner
 
 WORKDIR /app
@@ -24,17 +32,17 @@ ENV TZ=Asia/Tehran
 ENV PORT=3000
 ENV DATA_DIR=/app/data
 
-# Copy package metadata, pruned production node_modules, compiled dist, and recovery script
+# Copy package metadata and cached production node_modules before dist
 COPY package*.json ./
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY scripts/reset-admin-password.mjs ./scripts/reset-admin-password.mjs
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/scripts/reset-admin-password.mjs ./scripts/reset-admin-password.mjs
 
 VOLUME ["/app/data"]
 
 EXPOSE 3000
 
-HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=5s --timeout=3s --start-period=3s --retries=6 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 CMD ["node", "dist/server.cjs"]
