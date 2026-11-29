@@ -21,7 +21,8 @@ import {
   RefreshCw,
   ArrowLeftRight,
   Menu,
-  Wallet
+  Wallet,
+  MessageSquare
 } from 'lucide-react';
 
 interface MobileBottomNavProps {
@@ -29,6 +30,7 @@ interface MobileBottomNavProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
   lowStockCount: number;
+  unreadMessagesCount?: number;
   currentUser?: AppUser;
   onNewInvoice?: () => void;
   onLogout?: () => void;
@@ -42,6 +44,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   activeTab,
   setActiveTab,
   lowStockCount,
+  unreadMessagesCount = 0,
   currentUser,
   onNewInvoice,
   onLogout,
@@ -62,6 +65,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   const canCustomers = isTabPermitted('customers', currentUser, safeSettings);
   const canPayments = isTabPermitted('payments', currentUser, safeSettings);
   const canReports = isTabPermitted('reports', currentUser, safeSettings);
+  const canMessages = isTabPermitted('messages', currentUser, safeSettings);
   const canAdmin = isTabPermitted('admin', currentUser, safeSettings);
   const canFullAdminSettings = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin));
 
@@ -328,6 +332,29 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                     <BarChart3 className="w-5 h-5" />
                   </div>
                   <span className="text-xs font-bold">گزارشات</span>
+                </button>
+              )}
+
+              {/* پیام‌ها و اعلانات */}
+              {canMessages && (
+                <button
+                  type="button"
+                  id="drawer-btn-messages"
+                  onClick={() => {
+                    setShowMoreMenu(false);
+                    setActiveTab('messages');
+                  }}
+                  className="relative flex flex-col items-center justify-center p-3 rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer"
+                >
+                  <div className="relative w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm mb-1.5">
+                    <MessageSquare className="w-5 h-5" />
+                    {unreadMessagesCount > 0 && (
+                      <span className="absolute -top-1.5 -left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums flex items-center justify-center border border-white">
+                        {toPersianDigits(unreadMessagesCount)}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-xs font-bold">پیام‌ها</span>
                 </button>
               )}
 

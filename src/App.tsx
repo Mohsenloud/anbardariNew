@@ -3,9 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Product, Customer, Invoice, ExitSlipData, StockMovement, StoreSettings, AppUser, PurchaseInvoice, InboundReceipt, InboundReceiptItem, InboundReceiptStatus, CustomerTransaction, PaymentMethod } from './types';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Product, Customer, Invoice, ExitSlipData, StockMovement, StoreSettings, AppUser, PurchaseInvoice, InboundReceipt, InboundReceiptItem, InboundReceiptStatus, CustomerTransaction, PaymentMethod, UserMessage, MessageRecipientOption } from './types';
 import { StorageService } from './utils/storage';
+import {
+  canCurrentUserSendMessages,
+  fetchUserMessages,
+  getUnreadMessagesForUser,
+  markAllUserMessagesRead,
+  markUserMessageRead,
+} from './utils/messagesClient';
 import { getCreatorFieldsFromUser, resolveInvoiceCreatorInfo } from './utils/invoiceCreator';
 import {
   AUTH_EXPIRED_EVENT,
@@ -57,6 +64,8 @@ import {
 import { PublicWebInvoiceView } from './components/PublicWebInvoiceView';
 import { StandaloneLivePreviewView } from './components/StandaloneLivePreviewView';
 import { InvoiceShareLinkModal } from './components/InvoiceShareLinkModal';
+import { MessagesCenter, ComposeRequestState } from './components/MessagesCenter';
+import { LoginMessagesModal } from './components/LoginMessagesModal';
 import { CheckCircle2, ShieldAlert } from 'lucide-react';
 import { isPureServiceInvoice, hasPhysicalGoods } from './utils/serviceHelper';
 
@@ -111,7 +120,13 @@ export default function App() {
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [settings, setSettings] = useState<StoreSettings>(StorageService.getSettings());
   const [users, setUsers] = useState<AppUser[]>([]);
+  const [userMessages, setUserMessages] = useState<UserMessage[]>(() => StorageService.getUserMessages());
+  const [messageRecipients, setMessageRecipients] = useState<MessageRecipientOption[]>(() => StorageService.getMessageRecipients());
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() => StorageService.getLoggedInUser());
+  const [isLoginMessagesModalOpen, setIsLoginMessagesModalOpen] = useState<boolean>(false);
+  const [composeMessageRequest, setComposeMessageRequest] = useState<ComposeRequestState | null>(null);
+  const lastPopupUserIdRef = useRef<string | null>(null);
+  const lastAutoPopupMessageIdsRef = useRef<Set<string>>(new Set());
 
   // UI State
   const [activeTab, setActiveTab] = useState<string>(() => {
@@ -184,6 +199,8 @@ export default function App() {
     setExitSlipLogs(StorageService.getExitSlipLogs());
     setMovements(StorageService.getMovements());
     setSettings(StorageService.getSettings());
+    setUserMessages(StorageService.getUserMessages());
+    setMessageRecipients(StorageService.getMessageRecipients());
     const loadedUsers = StorageService.getUsers();
     setUsers(loadedUsers);
 
@@ -247,6 +264,11 @@ export default function App() {
     // Listen for server 401 session expiration events
     const onAuthExpired = () => {
       StorageService.logout();
+      lastPopupUserIdRef.current = null;
+      lastAutoPopupMessageIdsRef.current = new Set();
+      setIsLoginMessagesModalOpen(false);
+      setUserMessages([]);
+      setMessageRecipients([]);
       setCurrentUser(null);
       setIsLoginModalOpen(false);
       setLoginTargetUser(null);
@@ -262,6 +284,7 @@ export default function App() {
           setCurrentUser(res.user);
           StorageService.setCurrentUser(res.user);
           StorageService.syncFromServer(true).then(() => loadData(true));
+          fetchUserMessages().catch(() => {});
         } else if (!res.networkError) {
           // Stale or pre-hardening localStorage session without valid server token
           StorageService.logout();
@@ -2182,15 +2205,20 @@ export default function App() {
   };
 
   const handleLoginSuccess = (user: AppUser) => {
+    lastPopupUserIdRef.current = user.id;
+    lastAutoPopupMessageIdsRef.current = new Set();
+    setIsLoginMessagesModalOpen(false);
+
     setCurrentUser(user);
     StorageService.setCurrentUser(user);
     setIsLoginModalOpen(false);
     setLoginTargetUser(null);
 
-    // Pull authoritative server state (including server-recorded login audit entry) right after login
+    // Pull authoritative server state (including server-recorded login audit entry & user messages) right after login
     StorageService.syncFromServer(true).then(() => {
       loadData(true);
     });
+    fetchUserMessages().catch(() => {});
 
     // Intelligently route user to the primary view matching their granted permissions
     const landingTab = getDefaultTabForUser(user, settings);
@@ -2202,6 +2230,12 @@ export default function App() {
   const handleLogout = () => {
     logoutFromServer();
     StorageService.logout();
+    lastPopupUserIdRef.current = null;
+    lastAutoPopupMessageIdsRef.current = new Set();
+    setIsLoginMessagesModalOpen(false);
+    setUserMessages([]);
+    setMessageRecipients([]);
+    setComposeMessageRequest(null);
     setCurrentUser(null);
     setLoginTargetUser(null);
     setIsLoginModalOpen(false);
@@ -2311,6 +2345,37 @@ export default function App() {
     return !Boolean(slip?.isDelivered);
   }).length;
 
+  const unreadMessages = useMemo(
+    () => getUnreadMessagesForUser(userMessages, currentUser?.id),
+    [userMessages, currentUser?.id]
+  );
+  const unreadLoginMessages = useMemo(
+    () => unreadMessages.filter((m) => m.showOnLogin !== false),
+    [unreadMessages]
+  );
+
+  useEffect(() => {
+    if (!currentUser || settings?.enableUserMessaging === false) {
+      setIsLoginMessagesModalOpen(false);
+      return;
+    }
+    if (lastPopupUserIdRef.current !== currentUser.id) {
+      lastPopupUserIdRef.current = currentUser.id;
+      lastAutoPopupMessageIdsRef.current = new Set();
+    }
+    if (unreadLoginMessages.length === 0) {
+      setIsLoginMessagesModalOpen(false);
+      return;
+    }
+    const hasNewUnreadLoginMsg = unreadLoginMessages.some(
+      (m) => !lastAutoPopupMessageIdsRef.current.has(m.id)
+    );
+    if (hasNewUnreadLoginMsg) {
+      unreadLoginMessages.forEach((m) => lastAutoPopupMessageIdsRef.current.add(m.id));
+      setIsLoginMessagesModalOpen(true);
+    }
+  }, [currentUser?.id, settings?.enableUserMessaging, unreadLoginMessages]);
+
   // 0. Dedicated Customer Public Web Invoice view (Zero login required for customers)
   if (publicInvoiceToken) {
     return (
@@ -2376,6 +2441,7 @@ export default function App() {
         lowStockCount={lowStockCount}
         pendingInboundCount={pendingInboundCount}
         pendingExitSlipCount={pendingExitSlipCount}
+        unreadMessagesCount={unreadMessages.length}
         currentUser={currentUser}
         users={users}
         onSwitchUser={handleSwitchUser}
@@ -2404,6 +2470,7 @@ export default function App() {
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           lowStockCount={lowStockCount}
+          unreadMessagesCount={unreadMessages.length}
           currentUser={currentUser || undefined}
           users={users}
           onSwitchUser={handleSwitchUser}
@@ -2626,6 +2693,20 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'messages' && isTabPermitted('messages', currentUser, settings) && (
+          <ErrorBoundary fallbackTitle="خطا در بخش پیام‌رسان داخلی کاربران">
+            <MessagesCenter
+              currentUser={currentUser}
+              settings={settings}
+              messages={userMessages}
+              recipients={messageRecipients}
+              composeRequest={composeMessageRequest}
+              onClearComposeRequest={() => setComposeMessageRequest(null)}
+              onToast={showToast}
+            />
+          </ErrorBoundary>
+        )}
+
         {activeTab === 'admin' && isTabPermitted('admin', currentUser, settings) && (
           <AdminPanel
             settings={settings}
@@ -2645,6 +2726,18 @@ export default function App() {
               if (isTabPermitted(tab, currentUser, settings)) {
                 setActiveTab(tab);
               }
+            }}
+            onSendMessageToUser={(targetUser) => {
+              if (!isTabPermitted('messages', currentUser, settings)) {
+                showToast('ماژول پیام‌رسان داخلی غیرفعال است.');
+                return;
+              }
+              setComposeMessageRequest({
+                recipientType: 'specific',
+                recipientIds: [targetUser.id],
+                nonce: Date.now(),
+              });
+              setActiveTab('messages');
             }}
           />
         )}
@@ -2747,6 +2840,51 @@ export default function App() {
         />
       )}
 
+      {/* Automatic Login Messages Popup */}
+      {settings?.enableUserMessaging !== false && (
+        <LoginMessagesModal
+          isOpen={isLoginMessagesModalOpen}
+          currentUser={currentUser}
+          messages={unreadLoginMessages}
+          canSend={canCurrentUserSendMessages(currentUser, settings)}
+          onMarkRead={async (messageId) => {
+            const res = await markUserMessageRead(messageId);
+            if (!res.success && res.message) {
+              showToast(res.message);
+            }
+          }}
+          onMarkAllRead={async () => {
+            const res = await markAllUserMessagesRead();
+            if (res.success) {
+              setIsLoginMessagesModalOpen(false);
+              showToast('همه پیغام‌های ورود تایید شدند.');
+            } else if (res.message) {
+              showToast(res.message);
+            }
+          }}
+          onReply={(msg) => {
+            setIsLoginMessagesModalOpen(false);
+            markUserMessageRead(msg.id).catch(() => {});
+            setComposeMessageRequest({
+              recipientType: 'specific',
+              recipientIds: msg.senderId ? [msg.senderId] : [],
+              title: msg.title?.startsWith('پاسخ:') ? msg.title : `پاسخ: ${msg.title || 'پیام'}`,
+              replyToMessageId: msg.id,
+              replyToTitle: msg.title || msg.body.slice(0, 60),
+              nonce: Date.now(),
+            });
+            setActiveTab('messages');
+          }}
+          onOpenMessagesCenter={() => {
+            setIsLoginMessagesModalOpen(false);
+            setActiveTab('messages');
+          }}
+          onDismissForSession={() => {
+            setIsLoginMessagesModalOpen(false);
+          }}
+        />
+      )}
+
       {/* Mobile Floating PWA Install Widget (Shown only on mobile for 7 seconds) */}
       <MobileFloatingPWAInstall />
 
@@ -2756,6 +2894,7 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         lowStockCount={lowStockCount}
+        unreadMessagesCount={unreadMessages.length}
         currentUser={currentUser || undefined}
         onNewInvoice={() => {
           setEditingInvoice(null);

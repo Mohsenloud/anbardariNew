@@ -29,7 +29,9 @@ import {
   PublicCustomerDeposit,
   PublicCustomerLedger,
   DEFAULT_PRINT_LAYOUT,
-  PrintLayoutSettings
+  PrintLayoutSettings,
+  UserMessage,
+  MessageRecipientOption
 } from '../types';
 import { getCurrentJalaliDate, getCurrentJalaliTime, jalaliToGregorian, toEnglishDigits } from './jalali';
 import {
@@ -104,6 +106,8 @@ const STORAGE_KEYS = {
   SAVED_VEHICLES: 'factor_app_saved_vehicles_v1',
   CUSTOMER_TRANSACTIONS: 'factor_app_customer_transactions_v1',
   CATEGORIES: 'factor_app_categories_v1',
+  USER_MESSAGES: 'factor_app_user_messages_v1',
+  MESSAGE_RECIPIENTS: 'factor_app_message_recipients_v1',
   INVOICE_PRINT_PREFERENCES: 'factor_app_invoice_print_prefs_v1',
   EXIT_SLIP_PRINT_PREFERENCES: 'factor_app_exit_slip_print_prefs_v1',
   EXPORT_MODAL_PREFERENCES: 'factor_app_export_modal_prefs_v1',
@@ -658,6 +662,8 @@ const initialSettings: StoreSettings = {
   enablePayments: true,
   enableProforma: true,
   enableDirectTransfers: true,
+  enableUserMessaging: true,
+  allowAllUsersToSendMessages: true,
   webInvoiceEnabled: true,
   showLowStockAlerts: true,
   showHeaderClock: true,
@@ -1464,6 +1470,16 @@ export const StorageService = {
         if (Array.isArray(d.users)) {
           const cleanUsers = d.users.filter((u: AppUser) => !usrDelSet.has(u.id));
           safeLocalStorageSet(STORAGE_KEYS.USERS, JSON.stringify(cleanUsers));
+          hasAnyUpdate = true;
+        }
+
+        if (Array.isArray(d.userMessages)) {
+          safeLocalStorageSet(STORAGE_KEYS.USER_MESSAGES, JSON.stringify(d.userMessages));
+          hasAnyUpdate = true;
+        }
+
+        if (Array.isArray(d.messageRecipients)) {
+          safeLocalStorageSet(STORAGE_KEYS.MESSAGE_RECIPIENTS, JSON.stringify(d.messageRecipients));
           hasAnyUpdate = true;
         }
 
@@ -4371,8 +4387,42 @@ export const StorageService = {
     return null;
   },
 
+  getUserMessages(): UserMessage[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.USER_MESSAGES);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  saveUserMessages(messages: UserMessage[]): void {
+    safeLocalStorageSet(STORAGE_KEYS.USER_MESSAGES, JSON.stringify(Array.isArray(messages) ? messages : []));
+    this.notifyChange();
+  },
+
+  getMessageRecipients(): MessageRecipientOption[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.MESSAGE_RECIPIENTS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  saveMessageRecipients(recipients: MessageRecipientOption[]): void {
+    safeLocalStorageSet(STORAGE_KEYS.MESSAGE_RECIPIENTS, JSON.stringify(Array.isArray(recipients) ? recipients : []));
+    this.notifyChange();
+  },
+
   logout(): void {
     localStorage.removeItem(STORAGE_KEYS.CURRENT_USER_ID);
+    localStorage.removeItem(STORAGE_KEYS.USER_MESSAGES);
+    localStorage.removeItem(STORAGE_KEYS.MESSAGE_RECIPIENTS);
   },
 
   setActiveUserId(userId: string): AppUser {
@@ -5938,6 +5988,8 @@ export const StorageService = {
     localStorage.setItem(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify(initialDirectTransfers));
     localStorage.setItem(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify([]));
     localStorage.setItem(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify({}));
+    localStorage.setItem(STORAGE_KEYS.USER_MESSAGES, JSON.stringify([]));
+    localStorage.setItem(STORAGE_KEYS.MESSAGE_RECIPIENTS, JSON.stringify([]));
     localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, initialUsers[0].id);
     this.pushToServer();
     this.notifyChange();

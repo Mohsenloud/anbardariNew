@@ -32,6 +32,7 @@ interface HeaderProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
   lowStockCount: number;
+  unreadMessagesCount?: number;
   currentUser?: AppUser;
   users?: AppUser[];
   onSwitchUser?: (user: AppUser) => void;
@@ -47,6 +48,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
   lowStockCount,
+  unreadMessagesCount = 0,
   currentUser,
   users = [],
   onSwitchUser,

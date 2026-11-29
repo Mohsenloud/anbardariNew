@@ -20,7 +20,8 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  Lock
+  Lock,
+  MessageSquare
 } from 'lucide-react';
 
 interface UsersManagerProps {
@@ -30,6 +31,7 @@ interface UsersManagerProps {
   onUpdateUser: (user: AppUser) => { success: boolean; message?: string } | void;
   onDeleteUser: (userId: string) => { success: boolean; message?: string };
   onSwitchUser: (user: AppUser) => void;
+  onSendMessageToUser?: (user: AppUser) => void;
 }
 
 const PERMISSION_CONFIG: {
@@ -121,6 +123,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
   onUpdateUser,
   onDeleteUser,
   onSwitchUser,
+  onSendMessageToUser,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
@@ -752,6 +755,19 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                   </button>
 
                   <div className="flex items-center gap-1">
+                    {/* Quick Send Message Button */}
+                    {onSendMessageToUser && !isSelf && user.isActive && (
+                      <button
+                        type="button"
+                        id={`message-user-btn-${user.id}`}
+                        onClick={() => onSendMessageToUser(user)}
+                        title={`ارسال پیام متنی به ${user.fullName}`}
+                        className="p-1.5 rounded-xl text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                      >
+                        <MessageSquare className="w-4 h-4" />
+                      </button>
+                    )}
+
                     {/* Edit Button */}
                     <button
                       type="button"

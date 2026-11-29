@@ -353,6 +353,8 @@ export interface StoreSettings {
   enablePayments?: boolean; // ماژول دریافت و پرداخت‌ها
   enableProforma?: boolean; // ماژول صدور پیش‌فاکتورها
   enableDirectTransfers?: boolean; // ماژول حواله‌های امانی و تعمیرات
+  enableUserMessaging?: boolean; // ماژول پیام‌رسان داخلی و اعلانات ورود کاربران
+  allowAllUsersToSendMessages?: boolean; // اجازه ارسال پیام برای همه کاربران (خاموش = فقط مدیر/سرپرست)
   showLowStockAlerts: boolean; // نمایش هشدارهای کمبود موجودی در بالای صفحه
   showHeaderClock: boolean; // نمایش ساعت و تقویم در سربرگ
 
@@ -963,6 +965,40 @@ export interface DirectTransfer {
   updatedAt?: string;
 }
 
+// ----------------------------------------------------
+// پیام‌رسان داخلی کاربران و پیغام‌های هنگام ورود (Internal User Messages & Login Notices)
+// ----------------------------------------------------
 
+export type UserMessagePriority = 'normal' | 'important' | 'urgent';
 
+export interface MessageRecipientOption {
+  id: string;
+  fullName: string;
+  role: UserRole;
+  roleTitle: string;
+  avatarColor?: string;
+  isActive: boolean;
+}
 
+export interface UserMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRoleTitle?: string;
+  senderAvatarColor?: string;
+  recipientType: 'specific' | 'all';
+  recipientIds: string[];
+  recipientNames?: string[];
+  title: string;
+  body: string;
+  priority: UserMessagePriority;
+  showOnLogin: boolean; // نمایش خودکار پنجره پیغام در زمان ورود کاربر گیرنده
+  readBy: Record<string, string>; // userId -> ISO timestamp
+  readByJalali?: Record<string, string>; // userId -> Jalali date/time
+  deletedFor?: string[]; // userIds who dismissed/removed this message from their view
+  replyToMessageId?: string;
+  replyToTitle?: string;
+  createdAt: string;
+  jalaliDate: string;
+  jalaliTime: string;
+}

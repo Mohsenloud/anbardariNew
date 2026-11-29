@@ -111,6 +111,7 @@ interface AdminPanelProps {
   onUpdateUser: (user: AppUser) => { success: boolean; message?: string } | void;
   onDeleteUser: (userId: string) => { success: boolean; message?: string };
   onSwitchUser: (user: AppUser) => void;
+  onSendMessageToUser?: (user: AppUser) => void;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -128,6 +129,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateUser,
   onDeleteUser,
   onSwitchUser,
+  onSendMessageToUser,
 }) => {
   const safeInitialSettings = settings || StorageService.getSettings();
   const [formData, setFormData] = useState<StoreSettings>({ ...safeInitialSettings });
@@ -918,6 +920,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     'enablePayments',
     'enableProforma',
     'enableDirectTransfers',
+    'enableUserMessaging',
+    'allowAllUsersToSendMessages',
     'webInvoiceEnabled',
     'showLowStockAlerts',
     'showHeaderClock',
@@ -1280,6 +1284,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             const isProformaOn = formData.enableProforma !== false;
             const isDirectTransfersOn = formData.enableDirectTransfers !== false;
             const isWebInvoiceOn = formData.webInvoiceEnabled !== false;
+            const isUserMessagingOn = formData.enableUserMessaging !== false;
 
             const systemModulesSummary = [
               { id: 'inventory', label: 'انبارداری و کاردکس', enabled: isInventoryOn },
@@ -1290,6 +1295,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               { id: 'proforma', label: 'پیش‌فاکتور', enabled: isProformaOn },
               { id: 'transfers', label: 'حواله امانی و تعمیرات', enabled: isDirectTransfersOn },
               { id: 'weblink', label: 'نسخه آنلاین مشتری', enabled: isWebInvoiceOn },
+              { id: 'messages', label: 'پیام‌رسان داخلی کاربران', enabled: isUserMessagingOn },
             ];
             const activeModulesCount = systemModulesSummary.filter((m) => m.enabled).length;
 
@@ -2136,6 +2142,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         enableReports: true,
                         enableProforma: true,
                         enableDirectTransfers: true,
+                        enableUserMessaging: true,
+                        allowAllUsersToSendMessages: true,
                         webInvoiceEnabled: true,
                       }))
                     }
@@ -2474,6 +2482,85 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </button>
                     </div>
 
+                    {/* Module 9: Internal User Messaging & Login Notices */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <MessageSquare className="w-4 h-4 text-emerald-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            ماژول پیام‌رسان داخلی و اعلانات ورود کاربران
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          ارسال پیام متنی به کاربران دیگر با نمایش خودکار پنجره پیغام در زمان ورود هر کاربر.
+                        </p>
+                        {formData.enableUserMessaging !== false && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              id="modules-goto-messages-btn"
+                              onClick={() => onNavigateToTab('messages')}
+                              className="inline-flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50 hover:bg-emerald-100 font-bold px-2.5 py-1 rounded-lg border border-emerald-200 transition-colors cursor-pointer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>ورود به صندوق پیام‌ها و ارسال اعلان</span>
+                              <span>←</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-messaging-btn"
+                        onClick={() => handleToggle('enableUserMessaging')}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                          formData.enableUserMessaging !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.enableUserMessaging !== false ? '-translate-x-5.5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Module 9b: Allow All Users to Send Messages */}
+                    <div className="pt-4 flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Users className="w-4 h-4 text-teal-600" />
+                          <span className="font-bold text-xs sm:text-sm text-slate-800">
+                            اجازه ارسال پیام متنی توسط همه کاربران
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          در صورت غیرفعال کردن، فقط مدیران و سرپرستان امکان ارسال پیام دارند و سایر کاربران فقط دریافت‌کننده هستند.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="toggle-module-all-users-send-btn"
+                        onClick={() => handleToggle('allowAllUsersToSendMessages')}
+                        disabled={formData.enableUserMessaging === false}
+                        className={`w-12 h-6.5 flex items-center rounded-full p-1 transition-colors shrink-0 ${
+                          formData.enableUserMessaging === false
+                            ? 'bg-slate-200 opacity-60 cursor-not-allowed'
+                            : formData.allowAllUsersToSendMessages !== false
+                            ? 'bg-emerald-600 cursor-pointer'
+                            : 'bg-slate-300 cursor-pointer'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white w-4.5 h-4.5 rounded-full shadow-md transform transition-transform ${
+                            formData.enableUserMessaging !== false && formData.allowAllUsersToSendMessages !== false
+                              ? '-translate-x-5.5'
+                              : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
                     {/* Indicator 1: Low Stock Alert in Header */}
                     <div className="pt-4 flex items-center justify-between gap-4">
                       <div className="space-y-1">
@@ -2633,6 +2720,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             label: 'گزارشات و نمودارها',
                             icon: BarChart3,
                             active: formData.enableReports !== false,
+                          },
+                          {
+                            id: 'messages',
+                            label: 'پیام‌ها و اعلانات',
+                            icon: MessageSquare,
+                            active: formData.enableUserMessaging !== false,
+                            subTag:
+                              formData.enableUserMessaging !== false
+                                ? formData.allowAllUsersToSendMessages !== false
+                                  ? 'همه کاربران'
+                                  : 'فقط مدیران'
+                                : undefined,
                           },
                         ].map((item) => {
                           const Icon = item.icon;
@@ -6654,6 +6753,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               onUpdateUser={onUpdateUser}
               onDeleteUser={onDeleteUser}
               onSwitchUser={onSwitchUser}
+              onSendMessageToUser={onSendMessageToUser}
             />
           )}
         </div>

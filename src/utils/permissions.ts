@@ -72,6 +72,9 @@ export function isTabPermitted(
         user.permissions.canAccessAdmin || user.permissions.canManageUsers
       );
 
+    case 'messages':
+      return settings?.enableUserMessaging !== false;
+
     default:
       return false;
   }
@@ -203,7 +206,7 @@ export function getAllowedTabsForUser(
   settings?: StoreSettings
 ): string[] {
   if (!user) return [];
-  const allTabs = ['dashboard', 'new-invoice', 'invoices', 'purchases', 'inventory', 'customers', 'payments', 'reports', 'admin'];
+  const allTabs = ['dashboard', 'new-invoice', 'invoices', 'purchases', 'inventory', 'customers', 'payments', 'reports', 'messages', 'admin'];
   return allTabs.filter((tab) => isTabPermitted(tab, user, settings));
 }
 

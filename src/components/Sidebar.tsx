@@ -28,6 +28,7 @@ import {
   History,
   ArrowDownRight,
   Wallet,
+  MessageSquare,
 } from 'lucide-react';
 
 export type InventorySubTabKey =
@@ -46,6 +47,7 @@ export interface SidebarProps {
   lowStockCount?: number;
   pendingInboundCount?: number;
   pendingExitSlipCount?: number;
+  unreadMessagesCount?: number;
   currentUser?: AppUser | null;
   users?: AppUser[];
   onSwitchUser?: (user: AppUser) => void;
@@ -68,6 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   lowStockCount = 0,
   pendingInboundCount = 0,
   pendingExitSlipCount = 0,
+  unreadMessagesCount = 0,
   currentUser,
   onRequestLogin,
   onLogout,
@@ -284,6 +287,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
           enabled: isTabPermitted('reports', currentUser, safeSettings),
           onClick: () => {
             setActiveTab('reports');
+            onCloseMobile();
+          },
+        },
+        {
+          id: 'messages',
+          label: 'پیام‌ها و اعلانات',
+          title:
+            unreadMessagesCount > 0
+              ? `پیام‌ها و اعلانات (${toPersianDigits(unreadMessagesCount)} پیام خوانده‌نشده)`
+              : 'پیام‌ها و اعلانات کاربران',
+          icon: MessageSquare,
+          badgeCount: unreadMessagesCount,
+          enabled: isTabPermitted('messages', currentUser, safeSettings),
+          onClick: () => {
+            setActiveTab('messages');
             onCloseMobile();
           },
         },
@@ -641,8 +659,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         }`}
                       />
 
+                      {isCollapsedDesktop && ((item as { badgeCount?: number }).badgeCount || 0) > 0 && (
+                        <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-md bg-rose-600 text-white border border-white text-[9px] font-black font-mono tabular-nums flex items-center justify-center shadow-2xs">
+                          {toPersianDigits((item as { badgeCount?: number }).badgeCount || 0)}
+                        </span>
+                      )}
+
                       {!isCollapsedDesktop && (
-                        <span className="text-xs truncate flex-1">{item.label}</span>
+                        <>
+                          <span className="text-xs truncate flex-1">{item.label}</span>
+                          {((item as { badgeCount?: number }).badgeCount || 0) > 0 && (
+                            <span className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center">
+                              {toPersianDigits((item as { badgeCount?: number }).badgeCount || 0)}
+                            </span>
+                          )}
+                        </>
                       )}
                     </button>
                   );
@@ -997,6 +1028,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             }`}
                           />
                           <span className="text-xs truncate flex-1">{item.label}</span>
+                          {((item as { badgeCount?: number }).badgeCount || 0) > 0 && (
+                            <span className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center">
+                              {toPersianDigits((item as { badgeCount?: number }).badgeCount || 0)}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
