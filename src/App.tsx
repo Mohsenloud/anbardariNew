@@ -276,6 +276,15 @@ export default function App() {
     };
     window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
 
+    const onServerSyncError = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ status?: number; message?: string }>)?.detail;
+      if (detail?.message) {
+        showToast(detail.message);
+      }
+      StorageService.syncFromServer(true).then(() => loadData(true));
+    };
+    window.addEventListener('sepehr-server-sync-error', onServerSyncError);
+
     // Verify existing session with server (or load public branding for login screen)
     const cachedUser = StorageService.getLoggedInUser();
     if (cachedUser) {
@@ -326,6 +335,7 @@ export default function App() {
         clearTimeout(toastTimerRef.current);
       }
       window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+      window.removeEventListener('sepehr-server-sync-error', onServerSyncError);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('online', onOnline);
@@ -1902,7 +1912,13 @@ export default function App() {
   };
 
   const handleDeletePurchaseInvoice = (invoiceId: string) => {
-    if (currentUser && (isReadOnlyUser(currentUser) || (currentUser.role !== 'admin' && !currentUser.permissions.canDeleteInvoice))) {
+    if (
+      currentUser &&
+      (isReadOnlyUser(currentUser) ||
+        (currentUser.role !== 'admin' &&
+          !currentUser.permissions?.canAccessAdmin &&
+          !currentUser.permissions?.canDeleteInvoice))
+    ) {
       showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز حذف فاکتور خرید را ندارد.');
       return;
     }
@@ -2097,6 +2113,16 @@ export default function App() {
 
     if (currentUser?.id === user.id && !user.isActive) {
       const msg = 'امکان غیرفعال‌سازی حساب کاربری فعال فعلی وجود ندارد.';
+      showToast(msg);
+      return { success: false, message: msg };
+    }
+
+    if (
+      currentUser?.id === user.id &&
+      callerIsFullAdmin &&
+      (!user.permissions?.canAccessAdmin || (prevUser?.role === 'admin' && user.role !== 'admin'))
+    ) {
+      const msg = 'امکان سلب دسترسی مدیر کل از حساب کاربری فعلی خودتان وجود ندارد.';
       showToast(msg);
       return { success: false, message: msg };
     }

@@ -301,7 +301,7 @@ export function normalizeUserPermissions(
 
 export function canUserViewBuyPrices(user?: AppUser | null): boolean {
   if (!user) return false;
-  if (user.role === 'admin' || user.role === 'accountant') return true;
+  if (user.role === 'admin' || user.role === 'accountant' || user.permissions?.canAccessAdmin) return true;
   if (user.role === 'cashier' || user.role === 'warehouse') return false;
   return Boolean(user.permissions?.canViewBuyPrices);
 }
@@ -1274,13 +1274,18 @@ export const StorageService = {
           headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' },
           body: JSON.stringify(payload),
         });
-        if (res.ok) {
-          const json = await res.json();
-          if (json && json.success) {
-            if (typeof json.revision === 'number') this._lastServerRevision = json.revision;
-            if (json.checksum) this._lastServerChecksum = json.checksum;
-            return true;
-          }
+        const json = await res.json().catch(() => null);
+        if (res.ok && json && json.success) {
+          if (typeof json.revision === 'number') this._lastServerRevision = json.revision;
+          if (json.checksum) this._lastServerChecksum = json.checksum;
+          return true;
+        }
+        if (typeof window !== 'undefined' && (res.status === 400 || res.status === 403) && json?.message) {
+          window.dispatchEvent(
+            new CustomEvent('sepehr-server-sync-error', {
+              detail: { status: res.status, message: String(json.message) },
+            })
+          );
         }
         return false;
       } catch {
@@ -1506,12 +1511,25 @@ export const StorageService = {
           const localUpdated = currentLocal.updatedAt ? new Date(currentLocal.updatedAt).getTime() : 0;
           const remoteUpdated = d.settings.updatedAt ? new Date(d.settings.updatedAt).getTime() : 0;
 
-          // Never revert local user modifications back to older/empty server defaults (unless explicitly restoring a backup)
-          if (!isRestore && (isRecentSave || (localUpdated >= remoteUpdated && localUpdated > 0))) {
+          // Never revert genuinely newer local modifications back to older server defaults,
+          // AND never let redacted/empty local secrets overwrite non-empty server secrets!
+          if (!isRestore && (isRecentSave || (localUpdated > remoteUpdated && localUpdated > 0))) {
             const preservedSettings: StoreSettings = {
               ...initialSettings,
               ...d.settings,
               ...currentLocal,
+              telegramBotToken: currentLocal.telegramBotToken?.trim()
+                ? currentLocal.telegramBotToken
+                : (d.settings.telegramBotToken || ''),
+              aiApiKey: currentLocal.aiApiKey?.trim()
+                ? currentLocal.aiApiKey
+                : (d.settings.aiApiKey || ''),
+              telegramBotTokenConfigured:
+                d.settings.telegramBotTokenConfigured ??
+                Boolean(currentLocal.telegramBotToken?.trim() || d.settings.telegramBotToken?.trim()),
+              aiApiKeyConfigured:
+                d.settings.aiApiKeyConfigured ??
+                Boolean(currentLocal.aiApiKey?.trim() || d.settings.aiApiKey?.trim()),
             };
             if (Array.isArray(currentLocal.warehouses) && currentLocal.warehouses.length > 0) {
               preservedSettings.warehouses = currentLocal.warehouses;
@@ -4423,6 +4441,18 @@ export const StorageService = {
     localStorage.removeItem(STORAGE_KEYS.CURRENT_USER_ID);
     localStorage.removeItem(STORAGE_KEYS.USER_MESSAGES);
     localStorage.removeItem(STORAGE_KEYS.MESSAGE_RECIPIENTS);
+    try {
+      const rawSettings = localStorage.getItem(STORAGE_KEYS.SETTINGS);
+      if (rawSettings) {
+        const parsed = JSON.parse(rawSettings);
+        if (parsed && typeof parsed === 'object') {
+          delete parsed.telegramBotToken;
+          delete parsed.aiApiKey;
+          delete parsed.updatedAt;
+          safeLocalStorageSet(STORAGE_KEYS.SETTINGS, JSON.stringify(parsed));
+        }
+      }
+    } catch {}
   },
 
   setActiveUserId(userId: string): AppUser {

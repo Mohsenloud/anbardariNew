@@ -1418,12 +1418,26 @@ function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
     ? allUsers.map(sanitizeUserForClient)
     : allUsers.filter((u: any) => u?.id === authUser?.userId).map(sanitizeUserForClient);
   let safeSettings = data.settings;
-  if (safeSettings && typeof safeSettings === 'object' && !isAdmin) {
-    safeSettings = {
-      ...safeSettings,
-      telegramBotToken: '',
-      aiApiKey: '',
-    };
+  if (safeSettings && typeof safeSettings === 'object') {
+    const hasTelegramToken = Boolean(
+      sanitizeTelegramBotToken(safeSettings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN)
+    );
+    const hasAiKey = Boolean(String(safeSettings.aiApiKey || process.env.GEMINI_API_KEY || '').trim());
+    if (!isAdmin) {
+      safeSettings = {
+        ...safeSettings,
+        telegramBotToken: '',
+        telegramBotTokenConfigured: hasTelegramToken,
+        aiApiKey: '',
+        aiApiKeyConfigured: hasAiKey,
+      };
+    } else {
+      safeSettings = {
+        ...safeSettings,
+        telegramBotTokenConfigured: hasTelegramToken,
+        aiApiKeyConfigured: hasAiKey,
+      };
+    }
   }
   const deletedInvIds = new Set<string>([
     ...(Array.isArray(data.deletedInvoiceIds) ? data.deletedInvoiceIds : []),
@@ -3379,7 +3393,7 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
               err.statusCode = 400;
               throw err;
             }
-            if (callerIsAdmin && (!nextNormPerms.canAccessAdmin || u.role !== 'admin')) {
+            if (callerIsAdmin && (!nextNormPerms.canAccessAdmin || (prev.role === 'admin' && u.role !== 'admin'))) {
               const err: any = new Error('امکان سلب دسترسی مدیر کل از حساب کاربری فعلی خودتان وجود ندارد.');
               err.statusCode = 400;
               throw err;
@@ -4967,14 +4981,16 @@ async function callTelegramApi(endpoint: string, options: TelegramCallOptions = 
 // 12.1 Test Bot Connection (getMe)
 app.post('/api/telegram/test-connection', requireAdmin, async (req, res) => {
   try {
-    const rawBotToken = req.body?.botToken || process.env.TELEGRAM_BOT_TOKEN || '';
+    const { data: dbData } = await getLatestConvergedDatabase();
+    const serverSettings = (dbData?.settings || {}) as Record<string, any>;
+    const rawBotToken = req.body?.botToken || serverSettings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '';
     const botToken = sanitizeTelegramBotToken(rawBotToken);
     if (!botToken) {
       return res.status(400).json({ success: false, error: 'توکن ربات تلگرام وارد نشده است.' });
     }
 
-    const apiUrl = req.body?.apiUrl;
-    const proxyUrl = req.body?.proxyUrl;
+    const apiUrl = req.body?.apiUrl ?? serverSettings.telegramApiUrl;
+    const proxyUrl = req.body?.proxyUrl ?? serverSettings.telegramProxyUrl;
 
     const { ok, status, data } = await callTelegramApi('getMe', {
       token: botToken,
@@ -5012,12 +5028,14 @@ app.post('/api/telegram/test-connection', requireAdmin, async (req, res) => {
 // 12.2 Test Message to Chat/Channel/Group (sendMessage)
 app.post('/api/telegram/test-message', requireAdmin, async (req, res) => {
   try {
-    const rawBotToken = req.body?.botToken || process.env.TELEGRAM_BOT_TOKEN || '';
+    const { data: dbData } = await getLatestConvergedDatabase();
+    const serverSettings = (dbData?.settings || {}) as Record<string, any>;
+    const rawBotToken = req.body?.botToken || serverSettings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '';
     const botToken = sanitizeTelegramBotToken(rawBotToken);
-    const chatId = (req.body?.chatId || process.env.TELEGRAM_CHAT_ID || '').trim();
+    const chatId = (req.body?.chatId || serverSettings.telegramChatId || process.env.TELEGRAM_CHAT_ID || '').trim();
     const customText = req.body?.text;
-    const apiUrl = req.body?.apiUrl;
-    const proxyUrl = req.body?.proxyUrl;
+    const apiUrl = req.body?.apiUrl ?? serverSettings.telegramApiUrl;
+    const proxyUrl = req.body?.proxyUrl ?? serverSettings.telegramProxyUrl;
 
     if (!botToken) {
       return res.status(400).json({ success: false, error: 'توکن ربات وارد نشده است.' });
@@ -5067,12 +5085,44 @@ app.post('/api/telegram/test-message', requireAdmin, async (req, res) => {
   }
 });
 
+// Helper: resolve allowed target chatId cleanly for both admin and non-admin callers
+function resolveAuthorizedTelegramChatIdServer(
+  dbData: any,
+  serverSettings: any,
+  callerIsAdmin: boolean,
+  requestedChatId?: string
+): string {
+  const cleanRequested = String(requestedChatId || '').trim();
+  const defaultChatId = String(serverSettings?.telegramChatId || process.env.TELEGRAM_CHAT_ID || '').trim();
+  if (callerIsAdmin) {
+    return cleanRequested || defaultChatId;
+  }
+  if (!cleanRequested || cleanRequested === defaultChatId) {
+    return defaultChatId;
+  }
+  const knownChats = new Set<string>();
+  if (defaultChatId) knownChats.add(defaultChatId);
+  (Array.isArray(dbData?.customers) ? dbData.customers : []).forEach((c: any) => {
+    const id = String(c?.telegramChatId || '').trim();
+    if (id) knownChats.add(id);
+  });
+  (Array.isArray(dbData?.invoices) ? dbData.invoices : []).forEach((inv: any) => {
+    const id = String(inv?.telegramChatId || '').trim();
+    if (id) knownChats.add(id);
+  });
+  (Array.isArray(dbData?.purchaseInvoices) ? dbData.purchaseInvoices : []).forEach((p: any) => {
+    const id = String(p?.telegramChatId || '').trim();
+    if (id) knownChats.add(id);
+  });
+  return knownChats.has(cleanRequested) ? cleanRequested : defaultChatId;
+}
+
 // 12.2.1 Send Text Report / Message to Chat/Channel/Group (Direct & Unfiltered)
 app.post('/api/telegram/send-message', async (req, res) => {
   try {
     const authUser = (req as AuthenticatedRequest).authUser;
     const callerIsAdmin = isAdminUser(authUser);
-    const dbData = readDatabase();
+    const { data: dbData } = await getLatestConvergedDatabase();
     const serverSettings = dbData?.settings || {};
 
     const botToken = sanitizeTelegramBotToken(
@@ -5081,17 +5131,17 @@ app.post('/api/telegram/send-message', async (req, res) => {
       process.env.TELEGRAM_BOT_TOKEN
     );
 
-    const chatId = (
-      (callerIsAdmin ? req.body?.chatId : '') ||
-      serverSettings?.telegramChatId ||
-      process.env.TELEGRAM_CHAT_ID ||
-      ''
-    ).trim();
+    const chatId = resolveAuthorizedTelegramChatIdServer(
+      dbData,
+      serverSettings,
+      callerIsAdmin,
+      req.body?.chatId
+    );
 
     const text = (req.body?.text || '').trim();
     const parseMode = req.body?.parse_mode || 'HTML';
-    const apiUrl = callerIsAdmin ? req.body?.apiUrl : undefined;
-    const proxyUrl = callerIsAdmin ? req.body?.proxyUrl : undefined;
+    const apiUrl = callerIsAdmin ? req.body?.apiUrl : serverSettings?.telegramApiUrl;
+    const proxyUrl = callerIsAdmin ? req.body?.proxyUrl : serverSettings?.telegramProxyUrl;
 
     if (!botToken) {
       return res.status(400).json({ success: false, error: 'توکن ربات تلگرام مشخص نشده است.' });
@@ -6094,24 +6144,25 @@ app.post('/api/telegram/send-pdf', async (req, res) => {
   try {
     const authUser = (req as AuthenticatedRequest).authUser;
     const callerIsAdmin = isAdminUser(authUser);
-    const dbData = readDatabase();
+    const { data: dbData } = await getLatestConvergedDatabase();
     const serverSettings = dbData?.settings || {};
 
-    const botToken = (
+    const botToken = sanitizeTelegramBotToken(
       (callerIsAdmin ? req.body?.botToken : '') ||
       serverSettings?.telegramBotToken ||
-      process.env.TELEGRAM_BOT_TOKEN ||
-      ''
-    ).trim();
+      process.env.TELEGRAM_BOT_TOKEN
+    );
 
-    const chatId = (
-      (callerIsAdmin ? req.body?.chatId : '') ||
-      serverSettings?.telegramChatId ||
-      process.env.TELEGRAM_CHAT_ID ||
-      ''
-    ).trim();
+    const chatId = resolveAuthorizedTelegramChatIdServer(
+      dbData,
+      serverSettings,
+      callerIsAdmin,
+      req.body?.chatId
+    );
 
     const { pdfBase64, filename, caption } = req.body;
+    const apiUrl = callerIsAdmin ? req.body?.apiUrl : serverSettings?.telegramApiUrl;
+    const proxyUrl = callerIsAdmin ? req.body?.proxyUrl : serverSettings?.telegramProxyUrl;
 
     if (!botToken) {
       return res.status(400).json({ success: false, error: 'توکن ربات تلگرام در تنظیمات ثبت نشده است.' });
@@ -6138,6 +6189,8 @@ app.post('/api/telegram/send-pdf', async (req, res) => {
 
     let { ok, data } = await callTelegramApi('sendDocument', {
       token: botToken,
+      apiUrl,
+      proxyUrl,
       formData,
     });
 
@@ -6152,6 +6205,8 @@ app.post('/api/telegram/send-pdf', async (req, res) => {
       }
       const retryRes = await callTelegramApi('sendDocument', {
         token: botToken,
+        apiUrl,
+        proxyUrl,
         formData: fallbackFd,
       });
       ok = retryRes.ok;

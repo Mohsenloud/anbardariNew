@@ -259,7 +259,7 @@ export const Header: React.FC<HeaderProps> = ({
                         </div>
                       </div>
 
-                      {currentUser.role === 'admin' ? (
+                      {(currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin) ? (
                         <>
                           {/* Switch User List for Admin */}
                           <div className="px-2 py-1 text-[11px] font-bold text-slate-400 flex items-center justify-between shrink-0">

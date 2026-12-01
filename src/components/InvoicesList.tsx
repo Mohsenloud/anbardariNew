@@ -1145,8 +1145,8 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
           </div>
         </div>
 
-        {/* 4. Mobile View: Compact Divide-Y Cards (Hidden on Desktop) */}
-        <div className="block sm:hidden divide-y divide-slate-100">
+        {/* 4. Mobile View: High-Contrast Striped Cards with Bold Separators (Hidden on Desktop) */}
+        <div className="block sm:hidden divide-y-2 divide-slate-300 border-y border-slate-200">
           {filteredInvoices.length === 0 ? (
             <div className="text-center py-12 text-slate-400 bg-white p-6 space-y-2.5">
               <ReceiptText className="w-10 h-10 mx-auto text-slate-300" />
@@ -1166,7 +1166,8 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
               )}
             </div>
           ) : (
-            paginateArray(filteredInvoices, currentPage, pageSize).map((inv) => {
+            paginateArray(filteredInvoices, currentPage, pageSize).map((inv, index) => {
+              const globalIndex = pageSize > 0 ? (currentPage - 1) * pageSize + index : index;
               const isPaid = inv.paymentStatus === 'paid';
               const isPartial = inv.paymentStatus === 'partial';
               const remainingDebt = Math.max(0, inv.finalTotal - (inv.paidAmount || 0));
@@ -1176,12 +1177,19 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                   key={inv.id}
                   id={`mobile-invoice-card-${inv.id}`}
                   onClick={() => setQuickDetailsInvoice(inv)}
-                  className="bg-white p-3.5 hover:bg-slate-50 transition-colors cursor-pointer active:bg-slate-100 space-y-2"
+                  className={`${
+                    globalIndex % 2 === 1
+                      ? 'bg-slate-100/85 hover:bg-slate-200/60'
+                      : 'bg-white hover:bg-emerald-50/40'
+                  } p-3.5 transition-colors cursor-pointer active:bg-emerald-50/70 space-y-2.5`}
                 >
-                  {/* Row 1: Number, Date, Type Badge & Payment Status */}
+                  {/* Row 1: Row Index, Number, Date, Type & Payment Status */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-mono font-black text-slate-900 text-xs bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200">
+                      <span className="text-[11px] font-mono font-bold text-slate-500 tabular-nums min-w-[20px]">
+                        {toPersianDigits(globalIndex + 1)}.
+                      </span>
+                      <span className="font-mono font-black text-slate-900 text-xs bg-white px-2 py-0.5 rounded-lg border border-slate-300/80 shadow-2xs tabular-nums">
                         {toPersianDigits(inv.invoiceNumber)}
                       </span>
                       {inv.isProforma && (
@@ -1221,7 +1229,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                           })()}
                         </>
                       )}
-                      <span className="text-[11px] text-slate-500 font-mono">
+                      <span className="text-[11px] text-slate-500 font-mono tabular-nums">
                         {toPersianDigits(inv.date)}
                       </span>
                     </div>
@@ -1240,12 +1248,12 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                   </div>
 
                   {/* Row 2: Customer Name, Amount & Compact Actions */}
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
                     <div className="min-w-0 flex-1">
                       <div className="font-bold text-slate-900 text-xs truncate" title={inv.customerName}>
                         {inv.customerName}
                       </div>
-                      <div className="flex items-center gap-2 mt-0.5 text-[11px]">
+                      <div className="flex items-center gap-2 mt-0.5 text-[11px] tabular-nums">
                         <span className="font-black font-mono text-slate-800">
                           {formatPrice(inv.finalTotal, settings.currency)}
                         </span>

@@ -269,13 +269,15 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
       showError('اعطای دسترسی پنل مدیریت کل فقط توسط مدیر سیستم مجاز است.');
       return;
     }
-    if (
-      editingUser?.id === currentUser.id &&
-      (key === 'canManageUsers' || (callerIsFullAdmin && key === 'canAccessAdmin')) &&
-      formData.permissions[key]
-    ) {
-      showError('امکان سلب دسترسی مدیریت یا پنل از حساب فعلی خودتان وجود ندارد.');
-      return;
+    if (editingUser?.id === currentUser.id) {
+      if (callerIsFullAdmin && editingUser.role === 'admin') {
+        showError('امکان تغییر یا سلب دسترسی‌های حساب مدیر کل فعلی خودتان وجود ندارد.');
+        return;
+      }
+      if ((key === 'canManageUsers' || (callerIsFullAdmin && key === 'canAccessAdmin')) && formData.permissions[key]) {
+        showError('امکان سلب دسترسی مدیریت یا پنل از حساب فعلی خودتان وجود ندارد.');
+        return;
+      }
     }
     setFormData((prev) => {
       const updatedPermissions = {
@@ -315,7 +317,9 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
     }
 
     const enteredPass = formData.pin.trim();
-    if (enteredPass && enteredPass.length < 4) {
+    if (!editingUser && !enteredPass) {
+      errors.pin = 'لطفاً رمز عبور کاربر را وارد کنید (یا از دکمه تنظیم سریع «1234» استفاده نمایید).';
+    } else if (enteredPass && enteredPass.length < 4) {
       errors.pin = 'رمز عبور باید حداقل ۴ کاراکتر باشد.';
     }
 
@@ -406,7 +410,11 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
     return found;
   };
 
-  if (currentUser.role !== 'admin' && !currentUser.permissions?.canManageUsers) {
+  if (
+    currentUser.role !== 'admin' &&
+    !currentUser.permissions?.canAccessAdmin &&
+    !currentUser.permissions?.canManageUsers
+  ) {
     return (
       <div className="bg-white rounded-3xl p-8 border border-slate-200 text-center max-w-md mx-auto my-12 shadow-sm">
         <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-4 border border-rose-100">
@@ -1034,124 +1042,133 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => handleRolePresetSelect('supervisor')}
-                    className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
-                      formData.role === 'supervisor'
-                        ? 'bg-teal-50 border-teal-500 ring-2 ring-teal-200'
-                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-slate-800">سرپرست</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">همه بجز پنل و کاربر</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleRolePresetSelect('cashier')}
-                    className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
-                      formData.role === 'cashier'
-                        ? 'bg-blue-50 border-blue-500 ring-2 ring-blue-200'
-                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-slate-800">صندوق‌دار</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">صدور فاکتور و مشتریان</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleRolePresetSelect('warehouse')}
-                    className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
-                      formData.role === 'warehouse'
-                        ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-200'
-                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-slate-800">انباردار</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">فقط مشاهده موجودی و حواله‌ها (بدون تغییر/حذف)</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleRolePresetSelect('accountant')}
-                    className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
-                      formData.role === 'accountant'
-                        ? 'bg-purple-50 border-purple-500 ring-2 ring-purple-200'
-                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-slate-800">حسابدار</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">فقط مشاهده و گزارش‌گیری (بدون ثبت/تغییر/حذف)</div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Section 3: Granular Permissions Checklist */}
-              <div className="pt-3 border-t border-slate-100">
-                <div className="flex items-center justify-between mb-3">
-                  <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>۳. تنظیم دقیق دسترسی‌های مجاز (چک‌باکس‌ها)</span>
-                  </h4>
-                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        setFormData((p) => ({
-                          ...p,
-                          role: callerIsFullAdmin ? 'admin' : 'custom',
-                          permissions: callerIsFullAdmin
-                            ? { ...DEFAULT_ROLE_PERMISSIONS.admin }
-                            : { ...DEFAULT_ROLE_PERMISSIONS.admin, canAccessAdmin: false },
-                        }))
-                      }
-                      className="text-[11px] text-emerald-700 font-bold hover:underline cursor-pointer"
+                      disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
+                      onClick={() => handleRolePresetSelect('supervisor')}
+                      className={`p-2.5 rounded-xl border text-right transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+                        formData.role === 'supervisor'
+                          ? 'bg-teal-50 border-teal-500 ring-2 ring-teal-200'
+                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
+                      }`}
                     >
-                      انتخاب همه
+                      <div className="text-xs font-bold text-slate-800">سرپرست</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">همه بجز پنل و کاربر</div>
                     </button>
-                    <span className="text-slate-300">|</span>
+
                     <button
                       type="button"
-                      onClick={() =>
-                        setFormData((p) => ({
-                          ...p,
-                          role: 'custom',
-                          permissions: {
-                            canCreateInvoice: false,
-                            canViewInvoices: false,
-                            canCreatePurchaseInvoice: false,
-                            canViewPurchaseInvoices: false,
-                            canSettleInvoices: false,
-                            canDeleteInvoice: false,
-                            canManageInventory: false,
-                            canManageCustomers: false,
-                            canViewPayments: false,
-                            canViewReports: false,
-                            canViewBuyPrices: false,
-                            canAccessAdmin: false,
-                            canManageUsers: false,
-                          },
-                        }))
-                      }
-                      className="text-[11px] text-rose-600 font-bold hover:underline cursor-pointer"
+                      disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
+                      onClick={() => handleRolePresetSelect('cashier')}
+                      className={`p-2.5 rounded-xl border text-right transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+                        formData.role === 'cashier'
+                          ? 'bg-blue-50 border-blue-500 ring-2 ring-blue-200'
+                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
+                      }`}
                     >
-                      لغو همه
+                      <div className="text-xs font-bold text-slate-800">صندوق‌دار</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">صدور فاکتور و مشتریان</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
+                      onClick={() => handleRolePresetSelect('warehouse')}
+                      className={`p-2.5 rounded-xl border text-right transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+                        formData.role === 'warehouse'
+                          ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-200'
+                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-800">انباردار</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">فقط مشاهده موجودی و حواله‌ها (بدون تغییر/حذف)</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
+                      onClick={() => handleRolePresetSelect('accountant')}
+                      className={`p-2.5 rounded-xl border text-right transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+                        formData.role === 'accountant'
+                          ? 'bg-purple-50 border-purple-500 ring-2 ring-purple-200'
+                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-800">حسابدار</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">فقط مشاهده و گزارش‌گیری (بدون ثبت/تغییر/حذف)</div>
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {PERMISSION_CONFIG.map((perm) => {
-                    const isChecked = Boolean(formData.permissions[perm.key]);
-                    const isLockedPerm =
-                      (!callerIsFullAdmin && perm.key === 'canAccessAdmin') ||
-                      Boolean(
-                        editingUser?.id === currentUser.id &&
-                        (perm.key === 'canManageUsers' || (callerIsFullAdmin && perm.key === 'canAccessAdmin')) &&
-                        isChecked
-                      );
+                {/* Section 3: Granular Permissions Checklist */}
+                <div className="pt-3 border-t border-slate-100">
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>۳. تنظیم دقیق دسترسی‌های مجاز (چک‌باکس‌ها)</span>
+                    </h4>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormData((p) => ({
+                            ...p,
+                            role: callerIsFullAdmin ? 'admin' : 'custom',
+                            permissions: callerIsFullAdmin
+                              ? { ...DEFAULT_ROLE_PERMISSIONS.admin }
+                              : { ...DEFAULT_ROLE_PERMISSIONS.admin, canAccessAdmin: false },
+                          }))
+                        }
+                        className="text-[11px] text-emerald-700 font-bold hover:underline cursor-pointer"
+                      >
+                        انتخاب همه
+                      </button>
+                      <span className="text-slate-300">|</span>
+                      <button
+                        type="button"
+                        disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
+                        onClick={() => {
+                          if (editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin') {
+                            showError('امکان لغو دسترسی‌های حساب مدیر کل فعلی خودتان وجود ندارد.');
+                            return;
+                          }
+                          setFormData((p) => ({
+                            ...p,
+                            role: 'custom',
+                            permissions: {
+                              canCreateInvoice: false,
+                              canViewInvoices: false,
+                              canCreatePurchaseInvoice: false,
+                              canViewPurchaseInvoices: false,
+                              canSettleInvoices: false,
+                              canDeleteInvoice: false,
+                              canManageInventory: false,
+                              canManageCustomers: false,
+                              canViewPayments: false,
+                              canViewReports: false,
+                              canViewBuyPrices: false,
+                              canAccessAdmin: editingUser?.id === currentUser.id && callerIsFullAdmin ? true : false,
+                              canManageUsers: editingUser?.id === currentUser.id ? p.permissions.canManageUsers : false,
+                            },
+                          }));
+                        }}
+                        className="text-[11px] text-rose-600 font-bold hover:underline cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        لغو همه
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {PERMISSION_CONFIG.map((perm) => {
+                      const isChecked = Boolean(formData.permissions[perm.key]);
+                      const isLockedPerm =
+                        (!callerIsFullAdmin && perm.key === 'canAccessAdmin') ||
+                        Boolean(
+                          editingUser?.id === currentUser.id &&
+                          ((callerIsFullAdmin && editingUser.role === 'admin') ||
+                            ((perm.key === 'canManageUsers' || (callerIsFullAdmin && perm.key === 'canAccessAdmin')) && isChecked))
+                        );
 
                     return (
                       <label

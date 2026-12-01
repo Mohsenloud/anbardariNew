@@ -16,42 +16,40 @@ export function isTabPermitted(
       return true; // Dashboard is universally accessible for all authenticated users to see overview and quick actions
 
     case 'new-invoice':
-      return Boolean(user.permissions.canCreateInvoice);
+      return !isReadOnlyUser(user) && (user.role === 'admin' || Boolean(user.permissions.canAccessAdmin) || Boolean(user.permissions.canCreateInvoice));
 
     case 'invoices':
-      return Boolean(user.permissions.canViewInvoices);
+      return user.role === 'admin' || Boolean(user.permissions.canAccessAdmin) || Boolean(user.permissions.canViewInvoices);
 
     case 'purchases':
       if (settings?.enablePurchases === false) return false;
-      if (user.role === 'admin') return true;
+      if (user.role === 'admin' || user.permissions.canAccessAdmin) return true;
       if (user.permissions.canViewPurchaseInvoices !== undefined || user.permissions.canCreatePurchaseInvoice !== undefined) {
         return Boolean(
           user.permissions.canViewPurchaseInvoices ||
-          user.permissions.canCreatePurchaseInvoice ||
-          user.permissions.canAccessAdmin
+          user.permissions.canCreatePurchaseInvoice
         );
       }
       return Boolean(
         user.permissions.canManageInventory ||
-        user.permissions.canAccessAdmin ||
         user.permissions.canViewInvoices
       );
 
     case 'inventory':
       return (
         settings?.enableInventory !== false &&
-        (user.role === 'warehouse' || Boolean(user.permissions.canManageInventory))
+        (user.role === 'admin' || user.role === 'warehouse' || Boolean(user.permissions.canAccessAdmin) || Boolean(user.permissions.canManageInventory))
       );
 
     case 'customers':
       return (
         settings?.enableCustomers !== false &&
-        Boolean(user.permissions.canManageCustomers)
+        (user.role === 'admin' || Boolean(user.permissions.canAccessAdmin) || Boolean(user.permissions.canManageCustomers))
       );
 
     case 'payments':
       if (settings?.enablePayments === false) return false;
-      if (user.role === 'admin') return true;
+      if (user.role === 'admin' || user.permissions.canAccessAdmin) return true;
       if (user.permissions.canViewPayments !== undefined) {
         return Boolean(user.permissions.canViewPayments);
       }
@@ -64,12 +62,12 @@ export function isTabPermitted(
     case 'reports':
       return (
         settings?.enableReports !== false &&
-        Boolean(user.permissions.canViewReports)
+        (user.role === 'admin' || Boolean(user.permissions.canAccessAdmin) || Boolean(user.permissions.canViewReports))
       );
 
     case 'admin':
       return Boolean(
-        user.permissions.canAccessAdmin || user.permissions.canManageUsers
+        user.role === 'admin' || user.permissions.canAccessAdmin || user.permissions.canManageUsers
       );
 
     case 'messages':
@@ -93,7 +91,7 @@ export function isReadOnlyUser(user?: AppUser | null): boolean {
  */
 export function canUserModifyCustomers(user?: AppUser | null): boolean {
   if (!user || isReadOnlyUser(user)) return false;
-  return user.role === 'admin' || Boolean(user.permissions?.canManageCustomers);
+  return user.role === 'admin' || Boolean(user.permissions?.canAccessAdmin) || Boolean(user.permissions?.canManageCustomers);
 }
 
 /**
@@ -102,12 +100,12 @@ export function canUserModifyCustomers(user?: AppUser | null): boolean {
  */
 export function canUserCreatePurchase(user?: AppUser | null): boolean {
   if (!user) return false;
-  if (user.role === 'admin') return true;
+  if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
   if (isReadOnlyUser(user)) return false;
   if (user.permissions.canCreatePurchaseInvoice !== undefined) {
     return Boolean(user.permissions.canCreatePurchaseInvoice);
   }
-  return Boolean(user.permissions.canManageInventory || user.permissions.canAccessAdmin);
+  return Boolean(user.permissions.canManageInventory);
 }
 
 /**
@@ -115,14 +113,13 @@ export function canUserCreatePurchase(user?: AppUser | null): boolean {
  */
 export function canUserViewPurchases(user?: AppUser | null): boolean {
   if (!user) return false;
-  if (user.role === 'admin') return true;
+  if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
   if (user.permissions.canViewPurchaseInvoices !== undefined) {
     return Boolean(user.permissions.canViewPurchaseInvoices || user.permissions.canCreatePurchaseInvoice);
   }
   return Boolean(
     user.permissions.canViewInvoices ||
-    user.permissions.canManageInventory ||
-    user.permissions.canAccessAdmin
+    user.permissions.canManageInventory
   );
 }
 
@@ -132,7 +129,7 @@ export function canUserViewPurchases(user?: AppUser | null): boolean {
  */
 export function canUserSettleInvoice(user?: AppUser | null): boolean {
   if (!user) return false;
-  if (user.role === 'admin') return true;
+  if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
   if (isReadOnlyUser(user)) return false;
   if (user.permissions.canSettleInvoices !== undefined) {
     return Boolean(user.permissions.canSettleInvoices);
@@ -149,7 +146,7 @@ export function canUserSettleInvoice(user?: AppUser | null): boolean {
  */
 export function canUserCreateSalesInvoice(user?: AppUser | null): boolean {
   if (!user) return false;
-  if (user.role === 'admin') return true;
+  if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
   if (isReadOnlyUser(user)) return false;
   return Boolean(user.permissions.canCreateInvoice);
 }
@@ -159,7 +156,7 @@ export function canUserCreateSalesInvoice(user?: AppUser | null): boolean {
  */
 export function canUserDeleteInvoice(user?: AppUser | null): boolean {
   if (!user) return false;
-  if (user.role === 'admin') return true;
+  if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
   if (isReadOnlyUser(user)) return false;
   return Boolean(user.permissions.canDeleteInvoice);
 }
@@ -277,7 +274,7 @@ export function hasPermission(
   requireAll: boolean = false
 ): boolean {
   if (!user) return false;
-  if (user.role === 'admin') return true;
+  if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
   if (!permission) return true;
 
   if (Array.isArray(permission)) {

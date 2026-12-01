@@ -297,8 +297,8 @@ export async function sendTelegramTextMessage(params: {
       return data;
     }
 
-    // Fallback: ارسال مستقیم از مرورگر در صورت مسدود بودن تلگرام روی سرور VPS
-    if (isServerTelegramNetworkError(data?.error, res.status)) {
+    // Fallback: ارسال مستقیم از مرورگر در صورت مسدود بودن تلگرام روی سرور VPS (فقط زمانی که توکن در مرورگر موجود باشد)
+    if (cleanToken && isServerTelegramNetworkError(data?.error, res.status)) {
       try {
         const direct = await callTelegramDirectFromBrowser(
           cleanToken,
@@ -327,25 +327,27 @@ export async function sendTelegramTextMessage(params: {
 
     return data;
   } catch (err: any) {
-    try {
-      const direct = await callTelegramDirectFromBrowser(
-        cleanToken,
-        'sendMessage',
-        {
-          chat_id: cleanChatId,
-          text: params.text,
-          parse_mode: parseMode,
-        },
-        params.apiUrl
-      );
-      if (direct.ok) {
-        return {
-          success: true,
-          message: 'گزارش متنی با موفقیت به تلگرام ارسال شد.',
-        };
+    if (cleanToken) {
+      try {
+        const direct = await callTelegramDirectFromBrowser(
+          cleanToken,
+          'sendMessage',
+          {
+            chat_id: cleanChatId,
+            text: params.text,
+            parse_mode: parseMode,
+          },
+          params.apiUrl
+        );
+        if (direct.ok) {
+          return {
+            success: true,
+            message: 'گزارش متنی با موفقیت به تلگرام ارسال شد.',
+          };
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
     return {
       success: false,
@@ -408,7 +410,7 @@ export async function sendPdfToTelegram(params: {
       return data;
     }
 
-    if (isServerTelegramNetworkError(data?.error, res.status)) {
+    if (cleanToken && isServerTelegramNetworkError(data?.error, res.status)) {
       try {
         return await sendDirectFromBrowser();
       } catch {
@@ -418,21 +420,31 @@ export async function sendPdfToTelegram(params: {
 
     return data;
   } catch (err: any) {
-    try {
-      return await sendDirectFromBrowser();
-    } catch {
-      return {
-        success: false,
-        error: 'خطا در ارتباط با سرور: ' + (err?.message || ''),
-      };
+    if (cleanToken) {
+      try {
+        return await sendDirectFromBrowser();
+      } catch {
+        // ignore
+      }
     }
+    return {
+      success: false,
+      error: 'خطا در ارتباط با سرور: ' + (err?.message || ''),
+    };
   }
+}
+
+export function hasTelegramBotTokenAvailable(settings?: StoreSettings): boolean {
+  return Boolean(
+    sanitizeTelegramToken(settings?.telegramBotToken) ||
+    settings?.telegramBotTokenConfigured
+  );
 }
 
 export function isTelegramConfigured(settings?: StoreSettings): boolean {
   return Boolean(
     settings?.telegramBotEnabled &&
-    settings?.telegramBotToken?.trim() &&
+    hasTelegramBotTokenAvailable(settings) &&
     settings?.telegramChatId?.trim()
   );
 }
@@ -1194,15 +1206,16 @@ export async function autoSendInvoiceReportToTelegram(
     }
   }
 
-  const botToken = settings.telegramBotToken?.trim();
+  const botToken = settings.telegramBotToken?.trim() || '';
+  const hasBotToken = hasTelegramBotTokenAvailable(settings);
   const primaryChatId = (settings.telegramChatId || '').trim();
   const customerChatId = (invoice.telegramChatId || '').trim();
   const targetChatId = (customerChatId && settings.telegramAutoSendCustomerDirect !== false) 
     ? customerChatId 
     : primaryChatId;
 
-  if (!botToken || !targetChatId) {
-    const missing = !botToken ? 'توکن ربات' : 'شناسه چت مقصد';
+  if (!hasBotToken || !targetChatId) {
+    const missing = !hasBotToken ? 'توکن ربات' : 'شناسه چت مقصد';
     console.warn(`[Telegram Auto-Send] ${missing} تنظیم نشده است.`);
     callbacks?.onError?.(`ارسال به تلگرام ناموفق بود: ${missing} در تنظیمات وارد نشده است.`);
     return false;
@@ -1412,12 +1425,13 @@ export async function sendProformaFollowUpReminder(
     return { success: false, error: err };
   }
 
-  const botToken = settings.telegramBotToken?.trim();
+  const botToken = settings.telegramBotToken?.trim() || '';
+  const hasBotToken = hasTelegramBotTokenAvailable(settings);
   const primaryChatId = (settings.telegramChatId || '').trim();
   const customerChatId = (invoice.telegramChatId || '').trim();
   const targetChatId = primaryChatId;
 
-  if (!botToken || !targetChatId) {
+  if (!hasBotToken || !targetChatId) {
     const err = 'توکن ربات یا شناسه چت تلگرام در تنظیمات ثبت نشده است.';
     callbacks?.onError?.(err);
     return { success: false, error: err };
@@ -1492,9 +1506,9 @@ export async function checkAndSendProformaFollowUpReminders(
     return { checkedCount: 0, dueCount: 0, sentCount: 0, sentInvoiceNumbers: [], dueInvoices: [], errors: ['ارسال خودکار هشدار ۷ روزه پیش‌فاکتور در تنظیمات غیرفعال است.'] };
   }
 
-  const botToken = settings.telegramBotToken?.trim();
+  const hasBotToken = hasTelegramBotTokenAvailable(settings);
   const chatId = settings.telegramChatId?.trim();
-  if (!botToken || !chatId) {
+  if (!hasBotToken || !chatId) {
     return { checkedCount: 0, dueCount: 0, sentCount: 0, sentInvoiceNumbers: [], dueInvoices: [], errors: ['توکن یا چت‌آیدی تلگرام تنظیم نشده است.'] };
   }
 
@@ -1567,10 +1581,11 @@ export async function autoSendPurchaseInvoiceReportToTelegram(
     return false;
   }
 
-  const botToken = settings.telegramBotToken?.trim();
+  const botToken = settings.telegramBotToken?.trim() || '';
+  const hasBotToken = hasTelegramBotTokenAvailable(settings);
   const chatId = (settings.telegramChatId || '').trim();
 
-  if (!botToken || !chatId) {
+  if (!hasBotToken || !chatId) {
     return false;
   }
 
@@ -1627,15 +1642,16 @@ export async function autoSendCustomerPaymentReportToTelegram(
     return false;
   }
 
-  const botToken = settings.telegramBotToken?.trim();
+  const botToken = settings.telegramBotToken?.trim() || '';
+  const hasBotToken = hasTelegramBotTokenAvailable(settings);
   const primaryChatId = (settings.telegramChatId || '').trim();
   const customerChatId = (customer?.telegramChatId || '').trim();
   const targetChatId = (customerChatId && settings.telegramAutoSendCustomerDirect !== false)
     ? customerChatId
     : primaryChatId;
 
-  if (!botToken || !targetChatId) {
-    const missing = !botToken ? 'توکن ربات' : 'شناسه چت تلگرام';
+  if (!hasBotToken || !targetChatId) {
+    const missing = !hasBotToken ? 'توکن ربات' : 'شناسه چت تلگرام';
     callbacks?.onError?.(`ارسال به تلگرام انجام نشد: ${missing} در تنظیمات وارد نشده است.`);
     return false;
   }
@@ -1716,11 +1732,12 @@ export async function autoSendSupplierPaymentReportToTelegram(
     return false;
   }
 
-  const botToken = settings.telegramBotToken?.trim();
+  const botToken = settings.telegramBotToken?.trim() || '';
+  const hasBotToken = hasTelegramBotTokenAvailable(settings);
   const chatId = (settings.telegramChatId || '').trim();
 
-  if (!botToken || !chatId) {
-    const missing = !botToken ? 'توکن ربات' : 'شناسه چت تلگرام';
+  if (!hasBotToken || !chatId) {
+    const missing = !hasBotToken ? 'توکن ربات' : 'شناسه چت تلگرام';
     callbacks?.onError?.(`ارسال به تلگرام انجام نشد: ${missing} در تنظیمات وارد نشده است.`);
     return false;
   }
@@ -1790,10 +1807,11 @@ export async function autoSendExitSlipReportToTelegram(
     return false;
   }
 
-  const botToken = settings.telegramBotToken?.trim();
+  const botToken = settings.telegramBotToken?.trim() || '';
+  const hasBotToken = hasTelegramBotTokenAvailable(settings);
   const chatId = (settings.telegramChatId || '').trim();
 
-  if (!botToken || !chatId) {
+  if (!hasBotToken || !chatId) {
     return false;
   }
 
@@ -1894,10 +1912,11 @@ export async function autoSendInboundReceiptReportToTelegram(
     return false;
   }
 
-  const botToken = settings.telegramBotToken?.trim();
+  const botToken = settings.telegramBotToken?.trim() || '';
+  const hasBotToken = hasTelegramBotTokenAvailable(settings);
   const chatId = (settings.telegramChatId || '').trim();
 
-  if (!botToken || !chatId) {
+  if (!hasBotToken || !chatId) {
     return false;
   }
 
@@ -2280,10 +2299,11 @@ export async function sendCustomerFollowUpReminderToTelegram(
   error?: string;
 }> {
   const settings = StorageService.getSettings() || passedSettings;
-  const botToken = settings?.telegramBotToken?.trim();
+  const botToken = settings?.telegramBotToken?.trim() || '';
+  const hasBotToken = hasTelegramBotTokenAvailable(settings);
   const chatId = settings?.telegramChatId?.trim();
 
-  if (!botToken || !chatId) {
+  if (!hasBotToken || !chatId) {
     return {
       success: false,
       error: 'تنظیمات ربات تلگرام (توکن ربات یا شناسه چت) در بخش تنظیمات سیستم ثبت نشده است.',

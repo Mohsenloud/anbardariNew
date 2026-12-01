@@ -753,14 +753,17 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
       setTimeout(() => setPdfSuccessMessage(null), 5000);
       return;
     }
-    const botToken = settings.telegramBotToken?.trim();
+    const botToken = settings.telegramBotToken?.trim() || '';
+    const hasBotToken = Boolean(
+      botToken || settings.telegramBotTokenConfigured
+    );
     const primaryChatId = (settings.telegramChatId || '').trim();
     const customerChatId = (customer.telegramChatId || '').trim();
     const targetChatId = (customerChatId && settings.telegramAutoSendCustomerDirect !== false)
       ? customerChatId
       : primaryChatId;
 
-    if (!botToken || !targetChatId) {
+    if (!hasBotToken || !targetChatId) {
       setPdfSuccessMessage('توکن ربات یا شناسه چت تلگرام در تنظیمات ثبت نشده است.');
       setTimeout(() => setPdfSuccessMessage(null), 5000);
       return;

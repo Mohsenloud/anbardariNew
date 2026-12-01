@@ -609,7 +609,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleRegisterTelegramWebhook = async () => {
-    if (!formData.telegramBotToken?.trim()) {
+    if (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured) {
       setWebhookStatus({ ok: false, message: 'لطفاً ابتدا توکن ربات تلگرام را در بخش تنظیمات تلگرام ثبت کنید.' });
       return;
     }
@@ -617,7 +617,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setIsSettingWebhook(true);
     setWebhookStatus(null);
     try {
-      const res = await setTelegramWebhook(formData.telegramBotToken, finalUrl);
+      const res = await setTelegramWebhook(formData.telegramBotToken || '', finalUrl);
       if (res.ok) {
         setWebhookStatus({
           ok: true,
@@ -642,13 +642,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleDeleteTelegramWebhook = async () => {
-    if (!formData.telegramBotToken?.trim()) {
+    if (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured) {
       setWebhookStatus({ ok: false, message: 'لطفاً ابتدا توکن ربات تلگرام را ثبت فرمایید.' });
       return;
     }
     setIsSettingWebhook(true);
     try {
-      const res = await deleteTelegramWebhook(formData.telegramBotToken);
+      const res = await deleteTelegramWebhook(formData.telegramBotToken || '');
       if (res.ok) {
         setWebhookStatus({
           ok: true,
@@ -669,13 +669,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleCheckWebhookInfo = async () => {
-    if (!formData.telegramBotToken?.trim()) {
+    if (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured) {
       setWebhookStatus({ ok: false, message: 'لطفاً ابتدا توکن ربات تلگرام را ثبت فرمایید.' });
       return;
     }
     setIsSettingWebhook(true);
     try {
-      const res = await getTelegramWebhookInfo(formData.telegramBotToken);
+      const res = await getTelegramWebhookInfo(formData.telegramBotToken || '');
       if (res.ok && res.result) {
         const lastErr = res.result.last_error_message
           ? `\nآخرین خطای تلگرام: ${res.result.last_error_message}`
@@ -703,11 +703,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const handleTestBotConnection = async () => {
     const rawToken = formData.telegramBotToken || '';
     const cleanToken = sanitizeTelegramToken(rawToken);
-    if (!cleanToken) {
+    if (!cleanToken && !formData.telegramBotTokenConfigured) {
       setBotTestResult({ success: false, message: 'لطفاً ابتدا توکن ربات تلگرام را وارد فرمایید.' });
       return;
     }
-    if (cleanToken !== rawToken) {
+    if (cleanToken && cleanToken !== rawToken) {
       setFormData(prev => ({ ...prev, telegramBotToken: cleanToken }));
     }
     setIsTestingBot(true);
@@ -742,7 +742,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleTestTelegramMessage = async () => {
     const cleanToken = sanitizeTelegramToken(formData.telegramBotToken);
-    if (!cleanToken) {
+    if (!cleanToken && !formData.telegramBotTokenConfigured) {
       setMsgTestResult({ success: false, message: 'لطفاً ابتدا توکن ربات تلگرام را وارد فرمایید.' });
       return;
     }
@@ -1021,7 +1021,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const handleSave = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     onSaveSettings(formData);
-    StorageService.saveSettings(formData);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2500);
   };
@@ -2094,7 +2093,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               onSaveSettings={(newSettings) => {
                 setFormData(newSettings);
                 onSaveSettings(newSettings);
-                StorageService.saveSettings(newSettings);
                 setSaveSuccess(true);
                 setTimeout(() => setSaveSuccess(false), 2500);
               }}
@@ -4689,7 +4687,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <button
                       type="button"
                       onClick={handleTestBotConnection}
-                      disabled={isTestingBot || !formData.telegramBotToken?.trim()}
+                      disabled={isTestingBot || (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured)}
                       className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-xs transition-all shadow-xs cursor-pointer shrink-0"
                     >
                       {isTestingBot ? (
@@ -4771,7 +4769,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <button
                       type="button"
                       onClick={handleTestTelegramMessage}
-                      disabled={isTestingMsg || !formData.telegramBotToken?.trim() || !formData.telegramChatId?.trim()}
+                      disabled={isTestingMsg || (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured) || !formData.telegramChatId?.trim()}
                       className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white font-bold text-xs transition-all shadow-xs cursor-pointer shrink-0"
                     >
                       {isTestingMsg ? (
@@ -5131,7 +5129,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={handleCheckProformaReminders}
-                        disabled={isCheckingProformaReminders || !formData.telegramBotToken?.trim() || !formData.telegramChatId?.trim()}
+                        disabled={isCheckingProformaReminders || (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured) || !formData.telegramChatId?.trim()}
                         className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-95 text-white font-black text-xs flex items-center gap-1.5 transition-all shadow-xs disabled:opacity-50 cursor-pointer"
                         title="بررسی فوری و ارسال هشدارهای ۷ روزه به تلگرام"
                       >
@@ -5194,7 +5192,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={handleCheckChequeReminders}
-                        disabled={isCheckingChequeReminders || !formData.telegramBotToken?.trim() || !formData.telegramChatId?.trim()}
+                        disabled={isCheckingChequeReminders || (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured) || !formData.telegramChatId?.trim()}
                         className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-black text-xs flex items-center gap-1.5 transition-all shadow-xs disabled:opacity-50 cursor-pointer"
                         title="بررسی فوری سررسید چک‌های ۷ روز آینده و ارسال یادآوری به تلگرام"
                       >
@@ -6038,7 +6036,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <button
                       type="button"
                       onClick={handleCheckWebhookInfo}
-                      disabled={isSettingWebhook || !formData.telegramBotToken?.trim()}
+                      disabled={isSettingWebhook || (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured)}
                       className="text-xs font-bold text-slate-700 hover:text-slate-900 bg-white border border-slate-300 hover:bg-slate-100 px-3 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                     >
                       استعلام وضعیت
@@ -6046,7 +6044,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <button
                       type="button"
                       onClick={handleDeleteTelegramWebhook}
-                      disabled={isSettingWebhook || !formData.telegramBotToken?.trim()}
+                      disabled={isSettingWebhook || (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured)}
                       className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 hover:text-rose-900 bg-rose-50 border border-rose-200 hover:bg-rose-100 px-3 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -6067,7 +6065,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <button
                     type="button"
                     onClick={handleRegisterTelegramWebhook}
-                    disabled={isSettingWebhook || !formData.telegramBotToken?.trim()}
+                    disabled={isSettingWebhook || (!formData.telegramBotToken?.trim() && !formData.telegramBotTokenConfigured)}
                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-bold text-xs transition-colors cursor-pointer shrink-0"
                   >
                     {isSettingWebhook ? (

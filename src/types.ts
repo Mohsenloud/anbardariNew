@@ -414,6 +414,7 @@ export interface StoreSettings {
   // تنظیمات ربات تلگرام جهت ارسال مستقیم فایل PDF فاکتورها و حواله‌های خروج
   telegramBotEnabled?: boolean; // فعال بودن قابلیت ارسال مستقیم به تلگرام
   telegramBotToken?: string; // توکن ربات تلگرام (از @BotFather)
+  telegramBotTokenConfigured?: boolean; // نشانگر غیرافشایی آماده بودن توکن ربات در سرور برای کاربران غیرمدیر
   telegramChatId?: string; // چت‌آیدی، شناسه گروه یا کانال پیش‌فرض تلگرام
   telegramApiUrl?: string; // آدرس سرور تلگرام یا ریورس پروکسی (پیش‌فرض: https://api.telegram.org)
   telegramProxyUrl?: string; // آدرس پروکسی محلی HTTP یا SOCKS5 (مثلاً: http://127.0.0.1:7890)
@@ -454,6 +455,7 @@ export interface StoreSettings {
   // تنظیمات هوش مصنوعی (AI Engine) جهت تبدیل ویس تلگرام و ثبت خودکار ورودی کالا
   aiProvider?: 'gemini' | 'openai' | 'custom'; // ارائه‌دهنده سرویس هوش مصنوعی (جمینای، اوپن‌ای‌آی یا سرور شخصی)
   aiApiKey?: string; // کلید دسترسی API هوش مصنوعی (Gemini API Key یا OpenAI Key)
+  aiApiKeyConfigured?: boolean; // نشانگر آماده بودن کلید هوش مصنوعی در سرور
   aiModel?: string; // مدل هوش مصنوعی (پیش‌فرض جمینای: gemini-4-hydrogen)
   aiBaseUrl?: string; // آدرس سفارشی سرور هوش مصنوعی برای داکر / لوکال / ارائه‌دهنده‌های ایرانی
   aiVoiceInboundEnabled?: boolean; // فعال بودن پردازش پیام‌های صوتی تلگرام و ثبت حواله ورود
