@@ -800,6 +800,9 @@ export interface InboundReceipt {
   date: string; // تاریخ صدور حواله
   verifiedDate?: string; // تاریخ شمارش و تایید انباردار
   verifiedBy?: string; // نام انباردار یا کاربر تاییدکننده
+  createdById?: string; // شناسه کاربری ثبت‌کننده حواله ورود
+  createdByName?: string; // نام و نام خانوادگی کاربر ثبت‌کننده حواله ورود
+  createdByRole?: string; // نقش کاربری در زمان ثبت
   status: InboundReceiptStatus;
   items: InboundReceiptItem[];
   totalExpectedQuantity: number;

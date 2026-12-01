@@ -47,7 +47,11 @@ export const SimpleInvoiceLayout: React.FC<SimpleInvoiceLayoutProps> = ({
 
   const totalQuantity = invoice.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
   const hasDiscounts = invoice.items.some((item) => (item.discount || 0) > 0) || (invoice.totalDiscount || 0) > 0;
-  const remainingBalance = Math.max(0, invoice.finalTotal - (invoice.paidAmount || 0));
+  const rawPaidAmount = Math.max(0, Number(invoice.paidAmount) || 0);
+  const effectivePaidAmount = invoice.paymentStatus === 'paid' && rawPaidAmount === 0
+    ? invoice.finalTotal
+    : rawPaidAmount;
+  const remainingBalance = Math.max(0, invoice.finalTotal - effectivePaidAmount);
 
   // Pure Persian price formatter with commas
   const formatPersianPrice = (val: number) => toPersianDigits(Math.round(val || 0).toLocaleString('en-US'));
@@ -418,74 +422,80 @@ export const SimpleInvoiceLayout: React.FC<SimpleInvoiceLayoutProps> = ({
 
           {/* ستون چپ: جدول محاسبات نهایی (Clean Totals Table) */}
           <div className="border border-slate-700 rounded-md overflow-hidden bg-white shadow-2xs">
-            <div className={`flex justify-between border-b border-slate-300 bg-slate-50 ${
-              isA5Landscape ? 'p-1 text-[9px]' : isA5Portrait ? 'p-1.5 text-[10px]' : 'p-2 text-xs'
-            }`}>
-              <span className="text-slate-700 font-medium">مجموع اقلام (ناخالص):</span>
-              <span className="font-bold text-slate-900 font-['Vazirmatn'] tabular-nums">
-                {formatPrice(invoice.subtotal, settings.currency)}
-              </span>
-            </div>
+            {((invoice.totalDiscount || 0) > 0 || (invoice.taxAmount || 0) > 0) && (
+              <>
+                <div className={`flex justify-between border-b border-slate-300 bg-slate-50 ${
+                  isA5Landscape ? 'p-1 text-[9px]' : isA5Portrait ? 'p-1.5 text-[10px]' : 'p-2 text-xs'
+                }`}>
+                  <span className="text-slate-700 font-medium">مجموع اقلام (ناخالص):</span>
+                  <span className="font-bold text-slate-900 font-['Vazirmatn'] tabular-nums">
+                    {formatPrice(invoice.subtotal, settings.currency)}
+                  </span>
+                </div>
 
-            {(invoice.totalDiscount || 0) > 0 && (
-              <div className={`flex justify-between border-b border-slate-300 bg-white ${
-                isA5Landscape ? 'p-1 text-[9px]' : isA5Portrait ? 'p-1.5 text-[10px]' : 'p-2 text-xs'
-              }`}>
-                <span className="text-slate-700 font-medium">مجموع تخفیفات:</span>
-                <span className="font-bold text-slate-800 font-['Vazirmatn'] tabular-nums">
-                  -{formatPrice(invoice.totalDiscount, settings.currency)}
-                </span>
-              </div>
+                {(invoice.totalDiscount || 0) > 0 && (
+                  <div className={`flex justify-between border-b border-slate-300 bg-white ${
+                    isA5Landscape ? 'p-1 text-[9px]' : isA5Portrait ? 'p-1.5 text-[10px]' : 'p-2 text-xs'
+                  }`}>
+                    <span className="text-slate-700 font-medium">مجموع تخفیفات:</span>
+                    <span className="font-bold text-slate-800 font-['Vazirmatn'] tabular-nums">
+                      -{formatPrice(invoice.totalDiscount, settings.currency)}
+                    </span>
+                  </div>
+                )}
+
+                {(invoice.taxAmount || 0) > 0 && (
+                  <div className={`flex justify-between border-b border-slate-300 bg-slate-50 ${
+                    isA5Landscape ? 'p-1 text-[9px]' : isA5Portrait ? 'p-1.5 text-[10px]' : 'p-2 text-xs'
+                  }`}>
+                    <span className="text-slate-700 font-medium">
+                      مالیات ارزش افزوده ({toPersianDigits(invoice.taxRate)}٪):
+                    </span>
+                    <span className="font-bold text-slate-900 font-['Vazirmatn'] tabular-nums">
+                      +{formatPrice(invoice.taxAmount, settings.currency)}
+                    </span>
+                  </div>
+                )}
+              </>
             )}
 
-            {(invoice.taxAmount || 0) > 0 && (
-              <div className={`flex justify-between border-b border-slate-300 bg-slate-50 ${
-                isA5Landscape ? 'p-1 text-[9px]' : isA5Portrait ? 'p-1.5 text-[10px]' : 'p-2 text-xs'
-              }`}>
-                <span className="text-slate-700 font-medium">
-                  مالیات ارزش افزوده ({toPersianDigits(invoice.taxRate)}٪):
-                </span>
-                <span className="font-bold text-slate-900 font-['Vazirmatn'] tabular-nums">
-                  {formatPrice(invoice.taxAmount, settings.currency)}
-                </span>
-              </div>
-            )}
-
-            {/* مبلغ نهایی قابل پرداخت - با وضوح ۱۰۰٪ */}
-            <div className={`flex justify-between items-center bg-slate-900 text-white font-bold ${
-              isA5Landscape ? 'p-1.5' : isA5Portrait ? 'p-2' : 'p-2.5'
+            {/* خط اول: مبلغ کل فاکتور */}
+            <div className={`flex justify-between items-center border-b border-slate-300 bg-slate-50 font-bold text-slate-900 ${
+              isA5Landscape ? 'p-1.5 text-[9.5px]' : isA5Portrait ? 'p-1.5 text-[10.5px]' : 'p-2 text-xs'
             }`}>
-              <span className={isA5Landscape ? 'text-[10px]' : isA5Portrait ? 'text-xs' : 'text-sm'}>
-                مبلغ نهایی فاکتور:
-              </span>
-              <span className={`font-black text-white font-['Vazirmatn'] tabular-nums tracking-wide ${
-                isA5Landscape ? 'text-xs' : isA5Portrait ? 'text-sm' : 'text-base sm:text-lg'
-              }`}>
+              <span>{invoice.isProforma ? 'مبلغ کل پیش‌فاکتور:' : 'مبلغ کل فاکتور:'}</span>
+              <span className="font-extrabold text-slate-900 font-['Vazirmatn'] tabular-nums">
                 {formatPrice(invoice.finalTotal, settings.currency)}
               </span>
             </div>
 
-            {/* مبالغ تسویه یا مانده بدهی */}
-            {invoice.paymentStatus !== 'paid' && (
-              <div className="divide-y divide-slate-200 border-t border-slate-300 bg-slate-50/70 font-medium">
-                <div className={`flex justify-between text-slate-800 ${
-                  isA5Landscape ? 'p-1 text-[8.5px]' : isA5Portrait ? 'p-1.5 text-[9.5px]' : 'p-2 text-xs'
-                }`}>
-                  <span>مبلغ پرداخت شده:</span>
-                  <span className="font-bold font-['Vazirmatn'] tabular-nums">
-                    {formatPrice(invoice.paidAmount || 0, settings.currency)}
-                  </span>
-                </div>
-                <div className={`flex justify-between text-slate-900 font-bold bg-slate-100 ${
-                  isA5Landscape ? 'p-1 text-[9px]' : isA5Portrait ? 'p-1.5 text-[10px]' : 'p-2 text-xs'
-                }`}>
-                  <span>مانده حساب / بدهی:</span>
-                  <span className="font-black font-['Vazirmatn'] tabular-nums">
-                    {formatPrice(remainingBalance, settings.currency)}
-                  </span>
-                </div>
+            {/* خط بعدی: در صورت وجود پرداختی */}
+            {effectivePaidAmount > 0 && (
+              <div className={`flex justify-between items-center border-b border-slate-300 bg-emerald-50/80 text-emerald-900 font-semibold ${
+                isA5Landscape ? 'p-1.5 text-[9.5px]' : isA5Portrait ? 'p-1.5 text-[10.5px]' : 'p-2 text-xs'
+              }`}>
+                <span>مبلغ پرداخت‌شده:</span>
+                <span className="font-bold font-['Vazirmatn'] tabular-nums">
+                  {formatPrice(effectivePaidAmount, settings.currency)}
+                </span>
               </div>
             )}
+
+            {/* خط آخر: مبلغ مانده قابل پرداخت */}
+            <div className={`flex justify-between items-center bg-slate-900 text-white font-bold ${
+              isA5Landscape ? 'p-1.5' : isA5Portrait ? 'p-2' : 'p-2.5'
+            }`}>
+              <span className={isA5Landscape ? 'text-[10px]' : isA5Portrait ? 'text-xs' : 'text-sm'}>
+                مبلغ مانده قابل پرداخت:
+              </span>
+              <span className={`font-black text-emerald-400 font-['Vazirmatn'] tabular-nums tracking-wide ${
+                isA5Landscape ? 'text-xs' : isA5Portrait ? 'text-sm' : 'text-base sm:text-lg'
+              }`}>
+                {remainingBalance > 0
+                  ? formatPrice(remainingBalance, settings.currency)
+                  : `${formatPrice(0, settings.currency)} (تسویه)`}
+              </span>
+            </div>
           </div>
         </div>
 

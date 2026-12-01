@@ -371,8 +371,19 @@ export default function App() {
       showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز صدور فاکتور فروش را ندارد.');
       return;
     }
+    const activeUserForInvoice = currentUser || StorageService.getLoggedInUser();
+    const activeCreatorFields = getCreatorFieldsFromUser(activeUserForInvoice);
+    const enrichedNewInvoice: Invoice = {
+      ...newInvoice,
+      createdById: newInvoice.createdById || activeCreatorFields.createdById,
+      createdByName: newInvoice.createdByName || activeCreatorFields.createdByName,
+      createdByRole: newInvoice.createdByRole || activeCreatorFields.createdByRole,
+      createdByPhone: newInvoice.createdByPhone || activeCreatorFields.createdByPhone,
+      createdByUsername: newInvoice.createdByUsername || activeCreatorFields.createdByUsername,
+    };
+
     // 1. Update Invoices list
-    const updatedInvoices = [newInvoice, ...invoices];
+    const updatedInvoices = [enrichedNewInvoice, ...invoices];
     setInvoices(updatedInvoices);
 
     let currentProducts = [...products];
@@ -442,7 +453,7 @@ export default function App() {
     });
 
     const hasGoods = hasPhysicalGoods(newInvoice, currentProducts);
-    const savedInvoice = StorageService.getInvoices().find((inv) => inv.id === newInvoice.id) || newInvoice;
+    const savedInvoice = StorageService.getInvoices().find((inv) => inv.id === newInvoice.id) || enrichedNewInvoice;
     const assignedSlipLog = !newInvoice.isProforma && hasGoods ? (StorageService.getExitSlipLogs()[newInvoice.id] || savedInvoice.exitSlip || null) : null;
 
     if (newInvoice.isProforma) {
@@ -1823,9 +1834,28 @@ export default function App() {
       updatedByName: isEdit ? activeUserName : newPurchaseInvoice.updatedByName,
     };
 
+    const existingInboundReceipt = newInboundReceipt
+      ? inboundReceipts.find((r) => r.id === newInboundReceipt.id)
+      : undefined;
+
+    const enrichedInboundReceipt: InboundReceipt | undefined = newInboundReceipt
+      ? {
+          ...newInboundReceipt,
+          createdById: isEdit
+            ? existingInboundReceipt?.createdById || newInboundReceipt.createdById || activeUser?.id
+            : newInboundReceipt.createdById || activeUser?.id,
+          createdByName: isEdit
+            ? existingInboundReceipt?.createdByName || newInboundReceipt.createdByName || activeUserName
+            : newInboundReceipt.createdByName || activeUserName,
+          createdByRole: isEdit
+            ? existingInboundReceipt?.createdByRole || newInboundReceipt.createdByRole || activeUserRole
+            : newInboundReceipt.createdByRole || activeUserRole,
+        }
+      : undefined;
+
     StorageService.savePurchaseInvoice(enrichedPurchaseInvoice);
-    if (newInboundReceipt) {
-      StorageService.saveInboundReceipt(newInboundReceipt);
+    if (enrichedInboundReceipt) {
+      StorageService.saveInboundReceipt(enrichedInboundReceipt);
     }
     loadData(true);
 
@@ -1872,34 +1902,34 @@ export default function App() {
       const liveSettings = StorageService.getSettings() || settings;
       if (liveSettings.telegramBotEnabled) {
         if (liveSettings.telegramAutoSendPurchaseInvoice || liveSettings.telegramAutoSendInvoice) {
-          autoSendPurchaseInvoiceReportToTelegram(newPurchaseInvoice, liveSettings, {
+          autoSendPurchaseInvoiceReportToTelegram(enrichedPurchaseInvoice, liveSettings, {
             onStart: () => showToast('در حال ارسال گزارش فاکتور خرید به تلگرام...'),
             onSuccess: (msg) => showToast(msg || '✈️ گزارش فاکتور خرید به تلگرام ارسال گردید.'),
             onError: (err) => showToast('⚠️ خطا در ارسال فاکتور خرید به تلگرام: ' + err),
           });
         }
-        if (newInboundReceipt && (liveSettings.telegramAutoSendInboundReceipt || liveSettings.telegramAutoSendInboundReceiptIssue)) {
-          autoSendInboundReceiptReportToTelegram(newInboundReceipt, false, liveSettings, {
+        if (enrichedInboundReceipt && (liveSettings.telegramAutoSendInboundReceipt || liveSettings.telegramAutoSendInboundReceiptIssue)) {
+          autoSendInboundReceiptReportToTelegram(enrichedInboundReceipt, false, liveSettings, {
             onStart: () => showToast('در حال ارسال خودکار گزارش حواله ورود به تلگرام...'),
             onSuccess: (msg) => showToast(msg || '✈️ گزارش حواله ورود به تلگرام ارسال گردید.'),
             onError: (err) => showToast('⚠️ خطا در ارسال گزارش به تلگرام: ' + err),
           });
         }
-        if (newPurchaseInvoice.paidAmount > 0 && liveSettings.telegramAutoSendSupplierPayment !== false) {
+        if (enrichedPurchaseInvoice.paidAmount > 0 && liveSettings.telegramAutoSendSupplierPayment !== false) {
           autoSendSupplierPaymentReportToTelegram(
             {
-              supplierName: newPurchaseInvoice.supplierName,
-              supplierPhone: newPurchaseInvoice.supplierPhone,
-              amount: newPurchaseInvoice.paidAmount,
-              paymentMethod: newPurchaseInvoice.paymentMethod,
-              trackingNumber: newPurchaseInvoice.transferDescription,
+              supplierName: enrichedPurchaseInvoice.supplierName,
+              supplierPhone: enrichedPurchaseInvoice.supplierPhone,
+              amount: enrichedPurchaseInvoice.paidAmount,
+              paymentMethod: enrichedPurchaseInvoice.paymentMethod,
+              trackingNumber: enrichedPurchaseInvoice.transferDescription,
               bankName: undefined,
-              chequeDueDate: newPurchaseInvoice.chequeDueDate,
-              invoiceNumber: newPurchaseInvoice.invoiceNumber,
-              date: newPurchaseInvoice.date,
-              title: `پرداخت وجه فاکتور خرید ${newPurchaseInvoice.invoiceNumber}`,
-              notes: newPurchaseInvoice.notes,
-              recordedBy: currentUser?.fullName || currentUser?.username || 'مدیر سیستم',
+              chequeDueDate: enrichedPurchaseInvoice.chequeDueDate,
+              invoiceNumber: enrichedPurchaseInvoice.invoiceNumber,
+              date: enrichedPurchaseInvoice.date,
+              title: `پرداخت وجه فاکتور خرید ${enrichedPurchaseInvoice.invoiceNumber}`,
+              notes: enrichedPurchaseInvoice.notes,
+              recordedBy: activeUserName,
             },
             liveSettings,
             {

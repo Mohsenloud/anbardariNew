@@ -893,47 +893,70 @@ export const PurchaseInvoiceViewModal: React.FC<PurchaseInvoiceViewModalProps> =
               </div>
 
               {/* Totals Table */}
-              <div className={`bg-slate-50/90 rounded-xl border border-slate-200/90 ${isA5 ? 'p-2.5 text-[11px] space-y-1.5' : 'p-3.5 text-xs space-y-2'}`}>
-                <div className="flex justify-between text-slate-600">
-                  <span>جمع کل ناخالص اقلام:</span>
-                  <span className="font-mono font-bold text-slate-900">{toPersianDigits(formatPrice(invoice.subtotal))} تومان</span>
-                </div>
-                {invoice.totalDiscount > 0 && (
-                  <div className="flex justify-between text-rose-600 font-medium">
-                    <span>مجموع تخفیفات:</span>
-                    <span className="font-mono font-bold">-{toPersianDigits(formatPrice(invoice.totalDiscount))} تومان</span>
-                  </div>
-                )}
-                {invoice.shippingCost && invoice.shippingCost > 0 && (
-                  <div className="flex justify-between text-slate-600">
-                    <span>کرایه حمل و باربری:</span>
-                    <span className="font-mono font-medium">+{toPersianDigits(formatPrice(invoice.shippingCost))} تومان</span>
-                  </div>
-                )}
-                {invoice.taxAmount > 0 && (
-                  <div className="flex justify-between text-slate-600">
-                    <span>مالیات بر ارزش افزوده ({toPersianDigits(invoice.taxRate)}٪):</span>
-                    <span className="font-mono font-medium">+{toPersianDigits(formatPrice(invoice.taxAmount))} تومان</span>
-                  </div>
-                )}
+              {(() => {
+                const rawPaid = Math.max(0, Number(invoice.paidAmount) || 0);
+                const effectivePaid = invoice.paymentStatus === 'paid' && rawPaid === 0 ? invoice.finalTotal : rawPaid;
+                const remainingDue = Math.max(0, invoice.finalTotal - effectivePaid);
+                const hasBreakdown = invoice.totalDiscount > 0 || (invoice.shippingCost && invoice.shippingCost > 0) || invoice.taxAmount > 0;
+                return (
+                  <div className="border border-slate-300 rounded-xl overflow-hidden text-xs bg-white">
+                    {hasBreakdown && (
+                      <>
+                        <div className={`flex justify-between border-b border-slate-200 bg-slate-50 text-slate-600 ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-xs'}`}>
+                          <span>جمع کل ناخالص اقلام:</span>
+                          <span className="font-mono font-bold text-slate-900 tabular-nums">{toPersianDigits(formatPrice(invoice.subtotal))} تومان</span>
+                        </div>
+                        {invoice.totalDiscount > 0 && (
+                          <div className={`flex justify-between border-b border-slate-200 text-rose-600 font-medium bg-white ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-xs'}`}>
+                            <span>مجموع تخفیفات:</span>
+                            <span className="font-mono font-bold tabular-nums">-{toPersianDigits(formatPrice(invoice.totalDiscount))} تومان</span>
+                          </div>
+                        )}
+                        {invoice.shippingCost && invoice.shippingCost > 0 ? (
+                          <div className={`flex justify-between border-b border-slate-200 text-slate-600 bg-slate-50 ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-xs'}`}>
+                            <span>کرایه حمل و باربری:</span>
+                            <span className="font-mono font-medium tabular-nums">+{toPersianDigits(formatPrice(invoice.shippingCost))} تومان</span>
+                          </div>
+                        ) : null}
+                        {invoice.taxAmount > 0 && (
+                          <div className={`flex justify-between border-b border-slate-200 text-slate-600 bg-white ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-xs'}`}>
+                            <span>مالیات بر ارزش افزوده ({toPersianDigits(invoice.taxRate)}٪):</span>
+                            <span className="font-mono font-medium tabular-nums">+{toPersianDigits(formatPrice(invoice.taxAmount))} تومان</span>
+                          </div>
+                        )}
+                      </>
+                    )}
 
-                {/* Final Total Highlight */}
-                <div className="flex justify-between items-center pt-2 border-t-2 border-slate-300 font-black text-slate-900 bg-white/70 -mx-1 px-2 py-1.5 rounded-lg">
-                  <span className={isA5 ? 'text-xs' : 'text-sm'}>مبلغ نهایی قابل پرداخت:</span>
-                  <span className={`font-mono text-emerald-800 ${isA5 ? 'text-sm' : 'text-base'}`}>
-                    {toPersianDigits(formatPrice(invoice.finalTotal))} تومان
-                  </span>
-                </div>
+                    {/* خط اول: مبلغ کل فاکتور */}
+                    <div className={`flex justify-between items-center border-b border-slate-200 bg-slate-50 font-bold text-slate-800 ${isA5 ? 'p-2 text-[11px]' : 'p-2.5 text-xs'}`}>
+                      <span>مبلغ کل فاکتور:</span>
+                      <span className="font-mono font-extrabold text-slate-900 tabular-nums">
+                        {toPersianDigits(formatPrice(invoice.finalTotal))} تومان
+                      </span>
+                    </div>
 
-                {invoice.finalTotal - invoice.paidAmount > 0 && (
-                  <div className="flex justify-between pt-1 text-rose-700 font-bold text-xs">
-                    <span>مانده بدهی به فروشنده:</span>
-                    <span className="font-mono">
-                      {toPersianDigits(formatPrice(invoice.finalTotal - invoice.paidAmount))} تومان
-                    </span>
+                    {/* خط بعدی: در صورت وجود پرداختی */}
+                    {effectivePaid > 0 && (
+                      <div className={`flex justify-between items-center border-b border-slate-200 bg-emerald-50/80 text-emerald-900 font-semibold ${isA5 ? 'p-2 text-[11px]' : 'p-2.5 text-xs'}`}>
+                        <span>مبلغ پرداخت‌شده:</span>
+                        <span className="font-mono font-bold tabular-nums">
+                          {toPersianDigits(formatPrice(effectivePaid))} تومان
+                        </span>
+                      </div>
+                    )}
+
+                    {/* خط آخر: مبلغ مانده قابل پرداخت */}
+                    <div className={`flex justify-between items-center bg-slate-900 text-white font-bold ${isA5 ? 'p-2 text-xs' : 'p-2.5 text-sm'}`}>
+                      <span>مبلغ مانده قابل پرداخت:</span>
+                      <span className="font-mono font-extrabold text-emerald-400 tabular-nums">
+                        {remainingDue > 0
+                          ? `${toPersianDigits(formatPrice(remainingDue))} تومان`
+                          : `${toPersianDigits(formatPrice(0))} تومان (تسویه)`}
+                      </span>
+                    </div>
                   </div>
-                )}
-              </div>
+                );
+              })()}
             </div>
 
             {/* Signatures Tier */}

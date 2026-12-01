@@ -877,7 +877,11 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
     const isServiceOnlyInvoice = physicalItems.length === 0;
 
     const purchaseId = editingInvoice?.id || `pur-${Date.now()}`;
-    let inboundReceipt: InboundReceipt | null = null;
+    const activeUser = currentUser || StorageService.getLoggedInUser();
+    const activeUserName = activeUser ? (activeUser.fullName || activeUser.name || activeUser.username) : 'مدیر سیستم';
+    const activeUserRole = activeUser ? (activeUser.roleTitle || activeUser.role) : 'مدیر کل سیستم';
+
+    let inboundReceipt: InboundReceipt | undefined;
     let receiptId: string | undefined = undefined;
 
     if (!isServiceOnlyInvoice) {
@@ -899,6 +903,9 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
             purchaseInvoiceNumber: invoiceNumber.trim(),
             supplierName: finalSupplierName,
             date,
+            createdById: existingReceipt.createdById || activeUser?.id,
+            createdByName: existingReceipt.createdByName || activeUserName,
+            createdByRole: existingReceipt.createdByRole || activeUserRole,
             items: physicalItems.map((item, idx) => {
               const existingItem = existingReceipt?.items.find((ri) => ri.productId === item.productId);
               const received = existingItem ? existingItem.receivedQuantity : 0;
@@ -928,6 +935,9 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
             purchaseInvoiceNumber: invoiceNumber.trim(),
             supplierName: finalSupplierName,
             date,
+            createdById: activeUser?.id,
+            createdByName: activeUserName,
+            createdByRole: activeUserRole,
             status: 'pending_verification',
             items: physicalItems.map((item, idx) => ({
               id: `rec-item-${Date.now()}-${idx}`,
@@ -956,10 +966,6 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
         : Math.min(finalTotal, Math.max(0, paidAmount));
     const effectivePaymentStatus: PaymentStatus =
       paymentStatus === 'partial' && effectivePaidAmount === finalTotal ? 'paid' : paymentStatus;
-
-    const activeUser = currentUser || StorageService.getLoggedInUser();
-    const activeUserName = activeUser ? (activeUser.fullName || activeUser.name || activeUser.username) : 'مدیر سیستم';
-    const activeUserRole = activeUser ? (activeUser.roleTitle || activeUser.role) : 'مدیر کل سیستم';
 
     const purchaseInvoice: PurchaseInvoice = {
       id: purchaseId,

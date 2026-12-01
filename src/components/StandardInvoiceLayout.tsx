@@ -55,6 +55,25 @@ export const StandardInvoiceLayout: React.FC<StandardInvoiceLayoutProps> = ({
     ? invoice.taxRate
     : (isOfficial ? officialTaxPercent : 0);
 
+  const taxableAmount = Math.max(0, (invoice.subtotal || 0) - (invoice.totalDiscount || 0));
+  const effectiveTaxAmount = (invoice.taxAmount && invoice.taxAmount > 0 && (!isOfficial || invoice.taxRate === effectiveTaxRate))
+    ? invoice.taxAmount
+    : (effectiveTaxRate > 0 ? Math.round((taxableAmount * effectiveTaxRate) / 100) : 0);
+  const effectiveFinalTotal = isOfficial
+    ? (invoice.finalTotal > 0
+        ? (invoice.taxAmount > 0
+            ? invoice.finalTotal
+            : Math.round(taxableAmount + (taxableAmount * effectiveTaxRate) / 100))
+        : 0)
+    : ((effectiveTaxAmount > 0 && (!invoice.taxAmount || invoice.taxAmount === 0))
+        ? taxableAmount + effectiveTaxAmount
+        : invoice.finalTotal);
+  const rawPaidAmount = Math.max(0, Number(invoice.paidAmount) || 0);
+  const effectivePaidAmount = invoice.paymentStatus === 'paid' && rawPaidAmount === 0
+    ? effectiveFinalTotal
+    : rawPaidAmount;
+  const remainingPayable = Math.max(0, effectiveFinalTotal - effectivePaidAmount);
+
   const displayNotes = useMemo(() => cleanInvoiceNotes(invoice.notes), [invoice.notes]);
   const displayFooterNotes = useMemo(() => {
     const raw = settings.printLayout?.customFooterNotes || settings.invoiceFooterText || 'از حسن انتخاب و همکاری صمیمانه شما سپاسگزاریم.';
@@ -447,45 +466,58 @@ export const StandardInvoiceLayout: React.FC<StandardInvoiceLayoutProps> = ({
 
             {/* Calculations Table in Landscape with Wide Totals (col-span-5) */}
             <div className="col-span-5 border border-slate-300 rounded-xl overflow-hidden text-xs shadow-2xs">
-              {isOfficial ? (
-                /* در فاکتور رسمی: فقط قیمت با ارزش افزوده */
-                <div className={`flex justify-between bg-slate-900 text-white font-bold items-center ${isA5 ? 'p-2 text-xs' : 'p-2.5 text-sm'}`}>
-                  <span>مبلغ قابل پرداخت با ارزش افزوده:</span>
-                  <span className="text-emerald-400 font-black tracking-wide">
-                    {formatPrice(
-                      invoice.finalTotal > 0
-                        ? (invoice.taxAmount > 0
-                            ? invoice.finalTotal
-                            : Math.round(invoice.subtotal - invoice.totalDiscount + ((invoice.subtotal - invoice.totalDiscount) * effectiveTaxRate) / 100))
-                        : 0,
-                      settings.currency
-                    )}
-                  </span>
-                </div>
-              ) : (
+              {!isOfficial && (invoice.totalDiscount > 0 || effectiveTaxAmount > 0) && (
                 <>
                   <div className={`flex justify-between border-b border-slate-200 bg-slate-50 ${isA5 ? 'p-1 text-[9px]' : 'p-1.5 text-[11px]'}`}>
                     <span className="text-slate-600">جمع کل:</span>
-                    <span className="font-bold text-slate-800">{formatPrice(invoice.subtotal, settings.currency)}</span>
+                    <span className="font-bold text-slate-800 tabular-nums">{formatPrice(invoice.subtotal, settings.currency)}</span>
                   </div>
                   {invoice.totalDiscount > 0 && (
                     <div className={`flex justify-between border-b border-slate-200 text-rose-700 bg-white ${isA5 ? 'p-1 text-[9px]' : 'p-1.5 text-[11px]'}`}>
                       <span>مجموع تخفیف:</span>
-                      <span>-{formatPrice(invoice.totalDiscount, settings.currency)}</span>
+                      <span className="tabular-nums">-{formatPrice(invoice.totalDiscount, settings.currency)}</span>
                     </div>
                   )}
-                  {invoice.taxAmount > 0 && (
+                  {effectiveTaxAmount > 0 && (
                     <div className={`flex justify-between border-b border-slate-200 bg-slate-50 ${isA5 ? 'p-1 text-[9px]' : 'p-1.5 text-[11px]'}`}>
-                      <span className="text-slate-600">مالیات ({toPersianDigits(invoice.taxRate)}٪):</span>
-                      <span className="font-bold text-slate-800">{formatPrice(invoice.taxAmount, settings.currency)}</span>
+                      <span className="text-slate-600">مالیات ({toPersianDigits(effectiveTaxRate)}٪):</span>
+                      <span className="font-bold text-slate-800 tabular-nums">+{formatPrice(effectiveTaxAmount, settings.currency)}</span>
                     </div>
                   )}
-                  <div className={`flex justify-between bg-slate-900 text-white font-bold items-center ${isA5 ? 'p-1.5 text-[11px]' : 'p-2 text-xs sm:text-sm'}`}>
-                    <span>قابل پرداخت:</span>
-                    <span className="text-emerald-400 font-black tracking-wide">{formatPrice(invoice.finalTotal, settings.currency)}</span>
-                  </div>
                 </>
               )}
+
+              {/* خط اول: مبلغ کل فاکتور */}
+              <div className={`flex justify-between items-center border-b border-slate-200 bg-slate-50 font-bold text-slate-800 ${isA5 ? 'p-1.5 text-[9.5px]' : 'p-2 text-[11px]'}`}>
+                <span>
+                  {isOfficial
+                    ? 'مبلغ کل با ارزش افزوده:'
+                    : invoice.isProforma
+                    ? 'مبلغ کل پیش‌فاکتور:'
+                    : 'مبلغ کل فاکتور:'}
+                </span>
+                <span className="font-extrabold text-slate-900 tabular-nums">
+                  {formatPrice(effectiveFinalTotal, settings.currency)}
+                </span>
+              </div>
+
+              {/* خط بعدی: در صورت وجود پرداختی */}
+              {effectivePaidAmount > 0 && (
+                <div className={`flex justify-between items-center border-b border-slate-200 bg-emerald-50/80 text-emerald-900 font-semibold ${isA5 ? 'p-1.5 text-[9.5px]' : 'p-2 text-[11px]'}`}>
+                  <span>مبلغ پرداخت‌شده:</span>
+                  <span className="font-bold tabular-nums">{formatPrice(effectivePaidAmount, settings.currency)}</span>
+                </div>
+              )}
+
+              {/* خط آخر: مبلغ مانده قابل پرداخت */}
+              <div className={`flex justify-between bg-slate-900 text-white font-bold items-center ${isA5 ? 'p-1.5 text-[11px]' : 'p-2 text-xs sm:text-sm'}`}>
+                <span>مبلغ مانده قابل پرداخت:</span>
+                <span className="text-emerald-400 font-black tracking-wide tabular-nums">
+                  {remainingPayable > 0
+                    ? formatPrice(remainingPayable, settings.currency)
+                    : `${formatPrice(0, settings.currency)} (تسویه)`}
+                </span>
+              </div>
             </div>
           </div>
         ) : (
@@ -528,47 +560,58 @@ export const StandardInvoiceLayout: React.FC<StandardInvoiceLayoutProps> = ({
 
               {/* Calculations Table with Wide, Prominent Total Box (sm:col-span-6) */}
               <div className="sm:col-span-6 border border-slate-300 rounded-xl overflow-hidden text-xs shadow-2xs flex flex-col justify-center">
-                {isOfficial ? (
-                  /* در فاکتور رسمی: فقط قیمت با ارزش افزوده */
-                  <div className={`flex justify-between bg-slate-900 text-white font-bold items-center ${isA5 ? 'p-2.5 text-xs' : 'p-3 text-sm'}`}>
-                    <span className="shrink-0">مبلغ قابل پرداخت با ارزش افزوده:</span>
-                    <span className="text-emerald-400 font-black tracking-tight text-sm sm:text-base">
-                      {formatPrice(
-                        invoice.finalTotal > 0
-                          ? (invoice.taxAmount > 0
-                              ? invoice.finalTotal
-                              : Math.round(invoice.subtotal - invoice.totalDiscount + ((invoice.subtotal - invoice.totalDiscount) * effectiveTaxRate) / 100))
-                          : 0,
-                        settings.currency
-                      )}
-                    </span>
-                  </div>
-                ) : (
-                  <>
-                    <div>
-                      <div className={`flex justify-between border-b border-slate-200 bg-slate-50 ${isA5 ? 'p-1.5 text-[9.5px]' : 'p-2 text-xs'}`}>
-                        <span className="text-slate-600">جمع کل:</span>
-                        <span className="font-bold text-slate-800">{formatPrice(invoice.subtotal, settings.currency)}</span>
+                {!isOfficial && (invoice.totalDiscount > 0 || effectiveTaxAmount > 0) && (
+                  <div>
+                    <div className={`flex justify-between border-b border-slate-200 bg-slate-50 ${isA5 ? 'p-1.5 text-[9.5px]' : 'p-2 text-xs'}`}>
+                      <span className="text-slate-600">جمع کل:</span>
+                      <span className="font-bold text-slate-800 tabular-nums">{formatPrice(invoice.subtotal, settings.currency)}</span>
+                    </div>
+                    {invoice.totalDiscount > 0 && (
+                      <div className={`flex justify-between border-b border-slate-200 text-rose-700 bg-white ${isA5 ? 'p-1.5 text-[9.5px]' : 'p-2 text-xs'}`}>
+                        <span>تخفیفات:</span>
+                        <span className="tabular-nums">-{formatPrice(invoice.totalDiscount, settings.currency)}</span>
                       </div>
-                      {invoice.totalDiscount > 0 && (
-                        <div className={`flex justify-between border-b border-slate-200 text-rose-700 bg-white ${isA5 ? 'p-1.5 text-[9.5px]' : 'p-2 text-xs'}`}>
-                          <span>تخفیفات:</span>
-                          <span>-{formatPrice(invoice.totalDiscount, settings.currency)}</span>
-                        </div>
-                      )}
-                      {invoice.taxAmount > 0 && (
-                        <div className={`flex justify-between border-b border-slate-200 bg-slate-50 ${isA5 ? 'p-1.5 text-[9.5px]' : 'p-2 text-xs'}`}>
-                          <span className="text-slate-600">مالیات ({toPersianDigits(invoice.taxRate)}٪):</span>
-                          <span className="font-bold text-slate-800">{formatPrice(invoice.taxAmount, settings.currency)}</span>
-                        </div>
-                      )}
-                    </div>
-                    <div className={`flex justify-between bg-slate-900 text-white font-bold items-center ${isA5 ? 'p-2 text-xs' : 'p-2.5 text-sm'}`}>
-                      <span className="shrink-0">مبلغ نهایی:</span>
-                      <span className="text-emerald-400 font-black tracking-tight">{formatPrice(invoice.finalTotal, settings.currency)}</span>
-                    </div>
-                  </>
+                    )}
+                    {effectiveTaxAmount > 0 && (
+                      <div className={`flex justify-between border-b border-slate-200 bg-slate-50 ${isA5 ? 'p-1.5 text-[9.5px]' : 'p-2 text-xs'}`}>
+                        <span className="text-slate-600">مالیات ({toPersianDigits(effectiveTaxRate)}٪):</span>
+                        <span className="font-bold text-slate-800 tabular-nums">+{formatPrice(effectiveTaxAmount, settings.currency)}</span>
+                      </div>
+                    )}
+                  </div>
                 )}
+
+                {/* خط اول: مبلغ کل فاکتور */}
+                <div className={`flex justify-between items-center border-b border-slate-200 bg-slate-50 font-bold text-slate-800 ${isA5 ? 'p-2 text-[10px]' : 'p-2.5 text-xs'}`}>
+                  <span className="shrink-0">
+                    {isOfficial
+                      ? 'مبلغ کل با ارزش افزوده:'
+                      : invoice.isProforma
+                      ? 'مبلغ کل پیش‌فاکتور:'
+                      : 'مبلغ کل فاکتور:'}
+                  </span>
+                  <span className="font-extrabold text-slate-900 tabular-nums">
+                    {formatPrice(effectiveFinalTotal, settings.currency)}
+                  </span>
+                </div>
+
+                {/* خط بعدی: در صورت وجود پرداختی */}
+                {effectivePaidAmount > 0 && (
+                  <div className={`flex justify-between items-center border-b border-slate-200 bg-emerald-50/80 text-emerald-900 font-semibold ${isA5 ? 'p-2 text-[10px]' : 'p-2.5 text-xs'}`}>
+                    <span className="shrink-0">مبلغ پرداخت‌شده:</span>
+                    <span className="font-bold tabular-nums">{formatPrice(effectivePaidAmount, settings.currency)}</span>
+                  </div>
+                )}
+
+                {/* خط آخر: مبلغ مانده قابل پرداخت */}
+                <div className={`flex justify-between bg-slate-900 text-white font-bold items-center ${isA5 ? 'p-2 text-xs' : 'p-2.5 text-sm'}`}>
+                  <span className="shrink-0">مبلغ مانده قابل پرداخت:</span>
+                  <span className="text-emerald-400 font-black tracking-tight tabular-nums">
+                    {remainingPayable > 0
+                      ? formatPrice(remainingPayable, settings.currency)
+                      : `${formatPrice(0, settings.currency)} (تسویه)`}
+                  </span>
+                </div>
               </div>
             </div>
 

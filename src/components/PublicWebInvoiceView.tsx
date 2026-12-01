@@ -925,7 +925,9 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
   const isPaid = currInv.paymentStatus === 'paid';
   const isPartial = currInv.paymentStatus === 'partial';
   const isUnpaid = currInv.paymentStatus === 'unpaid';
-  const remainingDebt = Math.max(0, currInv.finalTotal - (isPaid ? currInv.finalTotal : (currInv.paidAmount || 0)));
+  const rawPaidAmount = Math.max(0, Number(currInv.paidAmount) || 0);
+  const effectivePaidAmount = isPaid && rawPaidAmount === 0 ? currInv.finalTotal : rawPaidAmount;
+  const remainingDebt = Math.max(0, currInv.finalTotal - effectivePaidAmount);
   const totalItemsCount = (currInv.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
   const allowPdf = shareLink?.allowPdfDownload !== false;
 
@@ -1485,49 +1487,62 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
                 </div>
 
                 {/* Financial Totals Breakdown Table */}
-                <div className="md:col-span-5 bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-2 text-xs">
-                  <div className="flex items-center justify-between text-slate-600">
+                <div className="md:col-span-5 bg-white rounded-2xl border border-slate-300 overflow-hidden text-xs">
+                  <div className="p-2.5 flex items-center justify-between text-slate-600 border-b border-slate-200 bg-slate-50/70">
                     <span>تعداد کل اقلام:</span>
                     <span className="font-bold font-mono text-slate-800">{toPersianDigits(totalItemsCount)} واحد</span>
                   </div>
 
-                  <div className="flex items-center justify-between text-slate-600">
-                    <span>جمع اقلام (قبل از تخفیف):</span>
-                    <span className="font-mono text-slate-800">{formatPrice(currInv.subtotal, settings?.currency || 'تومان')}</span>
+                  {(currInv.totalDiscount > 0 || currInv.taxAmount > 0) && (
+                    <>
+                      <div className="p-2.5 flex items-center justify-between text-slate-600 border-b border-slate-200">
+                        <span>جمع اقلام (قبل از تخفیف):</span>
+                        <span className="font-mono text-slate-800 tabular-nums">{formatPrice(currInv.subtotal, settings?.currency || 'تومان')}</span>
+                      </div>
+
+                      {currInv.totalDiscount > 0 && (
+                        <div className="p-2.5 flex items-center justify-between text-rose-600 font-medium border-b border-slate-200">
+                          <span>تخفیف کل فاکتور:</span>
+                          <span className="font-mono tabular-nums">-{formatPrice(currInv.totalDiscount, settings?.currency || 'تومان')}</span>
+                        </div>
+                      )}
+
+                      {currInv.taxAmount > 0 && (
+                        <div className="p-2.5 flex items-center justify-between text-slate-600 border-b border-slate-200">
+                          <span>مالیات ارزش افزوده ({toPersianDigits(currInv.taxRate)}٪):</span>
+                          <span className="font-mono text-slate-800 tabular-nums">+{formatPrice(currInv.taxAmount, settings?.currency || 'تومان')}</span>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* خط اول: مبلغ کل فاکتور */}
+                  <div className="p-3 flex items-center justify-between font-bold text-slate-900 bg-slate-50 border-b border-slate-200">
+                    <span>{currInv.isProforma ? 'مبلغ کل پیش‌فاکتور:' : 'مبلغ کل فاکتور:'}</span>
+                    <span className="font-mono font-extrabold text-slate-900 tabular-nums">
+                      {formatPrice(currInv.finalTotal, settings?.currency || 'تومان')}
+                    </span>
                   </div>
 
-                  {currInv.totalDiscount > 0 && (
-                    <div className="flex items-center justify-between text-rose-600 font-medium">
-                      <span>تخفیف کل فاکتور:</span>
-                      <span className="font-mono">-{formatPrice(currInv.totalDiscount, settings?.currency || 'تومان')}</span>
+                  {/* خط بعدی: در صورت وجود مبلغ پرداخت‌شده */}
+                  {effectivePaidAmount > 0 && (
+                    <div className="p-3 flex items-center justify-between text-emerald-900 bg-emerald-50/80 font-semibold border-b border-slate-200">
+                      <span>مبلغ پرداخت‌شده:</span>
+                      <span className="font-mono font-bold tabular-nums">
+                        {formatPrice(effectivePaidAmount, settings?.currency || 'تومان')}
+                      </span>
                     </div>
                   )}
 
-                  {currInv.taxAmount > 0 && (
-                    <div className="flex items-center justify-between text-slate-600">
-                      <span>مالیات ارزش افزوده ({toPersianDigits(currInv.taxRate)}٪):</span>
-                      <span className="font-mono text-slate-800">+{formatPrice(currInv.taxAmount, settings?.currency || 'تومان')}</span>
-                    </div>
-                  )}
-
-                  <div className="pt-2 border-t border-slate-200 flex items-center justify-between font-black text-slate-900 text-sm sm:text-base">
-                    <span className="text-emerald-900">مبلغ نهایی قابل پرداخت:</span>
-                    <span className="font-mono text-emerald-800">{formatPrice(currInv.finalTotal, settings?.currency || 'تومان')}</span>
+                  {/* خط آخر: مبلغ مانده قابل پرداخت */}
+                  <div className="p-3 flex items-center justify-between bg-slate-900 text-white font-bold text-sm">
+                    <span>مبلغ مانده قابل پرداخت:</span>
+                    <span className="font-mono font-black text-emerald-400 tabular-nums">
+                      {remainingDebt > 0
+                        ? formatPrice(remainingDebt, settings?.currency || 'تومان')
+                        : `${formatPrice(0, settings?.currency || 'تومان')} (تسویه)`}
+                    </span>
                   </div>
-
-                  {currInv.paidAmount > 0 && (
-                    <div className="flex items-center justify-between text-emerald-700 font-bold pt-1">
-                      <span>مبلغ دریافت شده:</span>
-                      <span className="font-mono">{formatPrice(currInv.paidAmount, settings?.currency || 'تومان')}</span>
-                    </div>
-                  )}
-
-                  {remainingDebt > 0 && (
-                    <div className="flex items-center justify-between text-rose-700 font-black pt-1 bg-rose-50 -mx-2 p-2 rounded-xl border border-rose-200">
-                      <span>مانده حساب / بدهی:</span>
-                      <span className="font-mono">{formatPrice(remainingDebt, settings?.currency || 'تومان')}</span>
-                    </div>
-                  )}
                 </div>
               </div>
 

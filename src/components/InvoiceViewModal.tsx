@@ -235,6 +235,12 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
     ? taxableAmount + effectiveTaxAmount
     : invoice.finalTotal;
 
+  const rawPaidAmount = Math.max(0, Number(invoice.paidAmount) || 0);
+  const effectivePaidAmount = invoice.paymentStatus === 'paid' && rawPaidAmount === 0
+    ? effectiveFinalTotal
+    : rawPaidAmount;
+  const remainingPayable = Math.max(0, effectiveFinalTotal - effectivePaidAmount);
+
   const handlePrint = () => {
     const docTitle = invoice.isProforma
       ? `پیش‌فاکتور فروش شماره ${invoice.invoiceNumber} (${pageSize.toUpperCase()} ${orientation === 'portrait' ? 'عمودی' : 'افقی'})`
@@ -1645,48 +1651,64 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
 
                     {/* Calculations Table */}
                     <div className="border border-slate-300 rounded-xl overflow-hidden text-xs">
-                      {isOfficial ? (
-                        /* در فاکتور رسمی: در قسمت جمع اعداد، قیمت فقط با ارزش افزوده نوشته شود */
-                        <div className="p-3 bg-slate-900 text-white font-bold flex justify-between items-center text-sm">
-                          <span>مبلغ قابل پرداخت با ارزش افزوده:</span>
-                          <span className="text-emerald-400 font-extrabold text-base">
-                            {formatPrice(effectiveFinalTotal, settings.currency)}
-                          </span>
-                        </div>
-                      ) : (
+                      {!isOfficial && (invoice.totalDiscount > 0 || effectiveTaxAmount > 0) && (
                         <>
                           <div className="p-2 flex justify-between border-b border-slate-200 bg-slate-50">
                             <span className="text-slate-600">جمع ناخالص اقلام:</span>
-                            <span className="font-semibold text-slate-800">{formatPrice(invoice.subtotal, settings.currency)}</span>
+                            <span className="font-semibold text-slate-800 tabular-nums">{formatPrice(invoice.subtotal, settings.currency)}</span>
                           </div>
                           {invoice.totalDiscount > 0 && (
                             <div className="p-2 flex justify-between border-b border-slate-200 text-rose-700 bg-white">
                               <span>مجموع تخفیفات:</span>
-                              <span>-{formatPrice(invoice.totalDiscount, settings.currency)}</span>
+                              <span className="tabular-nums">-{formatPrice(invoice.totalDiscount, settings.currency)}</span>
                             </div>
                           )}
                           {effectiveTaxAmount > 0 && (
-                            <div className={`p-2 flex justify-between border-b border-slate-200 ${isOfficial ? 'bg-emerald-50/70 text-emerald-950 font-bold' : 'bg-slate-50'}`}>
-                              <span className={isOfficial ? 'text-emerald-900 font-extrabold' : 'text-slate-600'}>
+                            <div className="p-2 flex justify-between border-b border-slate-200 bg-slate-50">
+                              <span className="text-slate-600">
                                 مالیات و ارزش افزوده ({toPersianDigits(effectiveTaxRate)}٪):
                               </span>
-                              <span className="font-semibold text-slate-800">
+                              <span className="font-semibold text-slate-800 tabular-nums">
                                 +{formatPrice(effectiveTaxAmount, settings.currency)}
                               </span>
                             </div>
                           )}
-                          <div className="p-2.5 flex justify-between bg-slate-900 text-white font-bold text-sm">
-                            <span>مبلغ نهایی قابل پرداخت:</span>
-                            <span className="text-emerald-400 font-extrabold">{formatPrice(effectiveFinalTotal, settings.currency)}</span>
-                          </div>
                         </>
                       )}
-                      {invoice.paymentStatus === 'partial' && (
-                        <div className="p-2 flex justify-between border-t border-slate-200 bg-amber-50 text-amber-900 font-medium">
-                          <span>مبلغ پرداختی: {formatPrice(invoice.paidAmount, settings.currency)}</span>
-                          <span>مانده بدهی: {formatPrice(effectiveFinalTotal - invoice.paidAmount, settings.currency)}</span>
+
+                      {/* خط اول: مبلغ کل فاکتور */}
+                      <div className="p-2.5 flex justify-between items-center border-b border-slate-200 bg-slate-50 font-bold text-slate-800">
+                        <span>
+                          {isOfficial
+                            ? 'مبلغ کل با ارزش افزوده:'
+                            : isProformaInvoice
+                            ? 'مبلغ کل پیش‌فاکتور:'
+                            : 'مبلغ کل فاکتور:'}
+                        </span>
+                        <span className="font-extrabold text-slate-900 tabular-nums">
+                          {formatPrice(effectiveFinalTotal, settings.currency)}
+                        </span>
+                      </div>
+
+                      {/* خط بعدی: در صورت وجود مبلغ پرداخت‌شده */}
+                      {effectivePaidAmount > 0 && (
+                        <div className="p-2.5 flex justify-between items-center border-b border-slate-200 bg-emerald-50/80 text-emerald-900 font-semibold">
+                          <span>مبلغ پرداخت‌شده:</span>
+                          <span className="font-bold tabular-nums">
+                            {formatPrice(effectivePaidAmount, settings.currency)}
+                          </span>
                         </div>
                       )}
+
+                      {/* خط آخر: مبلغ مانده قابل پرداخت */}
+                      <div className="p-2.5 flex justify-between items-center bg-slate-900 text-white font-bold text-sm">
+                        <span>مبلغ مانده قابل پرداخت:</span>
+                        <span className="text-emerald-400 font-extrabold tabular-nums">
+                          {remainingPayable > 0
+                            ? formatPrice(remainingPayable, settings.currency)
+                            : `${formatPrice(0, settings.currency)} (تسویه)`}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -1762,19 +1784,43 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
 
                 {/* Totals */}
                 <div className="text-right text-[11px] space-y-1 border-b border-dashed border-slate-300 pb-2">
-                  <div className="flex justify-between">
-                    <span>جمع اقلام:</span>
-                    <span>{formatPrice(invoice.subtotal, settings.currency)}</span>
+                  {(invoice.totalDiscount > 0 || effectiveTaxAmount > 0) && (
+                    <>
+                      <div className="flex justify-between">
+                        <span>جمع اقلام:</span>
+                        <span>{formatPrice(invoice.subtotal, settings.currency)}</span>
+                      </div>
+                      {invoice.totalDiscount > 0 && (
+                        <div className="flex justify-between text-rose-600">
+                          <span>تخفیف:</span>
+                          <span>-{formatPrice(invoice.totalDiscount, settings.currency)}</span>
+                        </div>
+                      )}
+                      {effectiveTaxAmount > 0 && (
+                        <div className="flex justify-between">
+                          <span>مالیات ({toPersianDigits(effectiveTaxRate)}٪):</span>
+                          <span>+{formatPrice(effectiveTaxAmount, settings.currency)}</span>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div className="flex justify-between font-semibold text-slate-800 pt-0.5">
+                    <span>{isProformaInvoice ? 'مبلغ کل پیش‌فاکتور:' : 'مبلغ کل فاکتور:'}</span>
+                    <span>{formatPrice(effectiveFinalTotal, settings.currency)}</span>
                   </div>
-                  {invoice.totalDiscount > 0 && (
-                    <div className="flex justify-between text-rose-600">
-                      <span>تخفیف:</span>
-                      <span>-{formatPrice(invoice.totalDiscount, settings.currency)}</span>
+                  {effectivePaidAmount > 0 && (
+                    <div className="flex justify-between text-emerald-700 font-semibold">
+                      <span>مبلغ پرداخت‌شده:</span>
+                      <span>{formatPrice(effectivePaidAmount, settings.currency)}</span>
                     </div>
                   )}
                   <div className="flex justify-between font-bold text-xs pt-1 border-t border-slate-300">
-                    <span>قابل پرداخت:</span>
-                    <span>{formatPrice(invoice.finalTotal, settings.currency)}</span>
+                    <span>مبلغ مانده قابل پرداخت:</span>
+                    <span>
+                      {remainingPayable > 0
+                        ? formatPrice(remainingPayable, settings.currency)
+                        : `${formatPrice(0, settings.currency)} (تسویه)`}
+                    </span>
                   </div>
                   {/* روش پرداخت فیش */}
                   <div className="pt-1.5 border-t border-dotted border-slate-300 text-[10px] text-slate-700">

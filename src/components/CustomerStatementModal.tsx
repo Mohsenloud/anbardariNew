@@ -772,11 +772,14 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     setIsSendingTelegram(true);
     try {
       const store = settings.storeName || 'سامانه حسابداری و فروشگاه';
+      const activeActor = currentUser || StorageService.getLoggedInUser();
+      const registrarName = (activeActor?.fullName || activeActor?.name || activeActor?.username || '').trim();
       const lines = [
         `📊 <b>گزارش صورتحساب و مانده حساب طرف‌حساب</b>`,
         `👤 طرف‌حساب: <b>${customer.name}</b>`,
         customer.phone ? `📞 شماره تماس: <code>${toPersianDigits(customer.phone)}</code>` : '',
         `📅 تاریخ گزارش: ${toPersianDigits(getCurrentJalaliDate())}`,
+        registrarName ? `👨‍💼 ثبت‌کننده / ارسال‌کننده گزارش: <b>${registrarName}</b>` : '',
         `---------------------------------`,
         `▫️ مجموع کل بدهکاری (فاکتورها و اسناد): <b>${toPersianDigits(formatPrice(fullLedger.totalDebit))} ${settings.currency}</b>`,
         `▫️ مجموع کل بستانکاری (واریزی و دریافتی‌ها): <b>${toPersianDigits(formatPrice(fullLedger.totalCredit))} ${settings.currency}</b>`,

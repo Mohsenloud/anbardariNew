@@ -5312,6 +5312,14 @@ async function checkAndSendServerProformaReminders(overrides?: {
 
           const store = serverSettings.storeName || 'سامانه حسابداری و بازرگانی';
           const currency = serverSettings.currency || 'تومان';
+          const usersList = Array.isArray(dbData?.users) ? dbData.users : [];
+          const matchedCreator = usersList.find((u: any) =>
+            (inv.createdById && u?.id === inv.createdById) ||
+            (inv.createdByUsername && String(u?.username || '').toLowerCase() === String(inv.createdByUsername).toLowerCase())
+          );
+          const creatorName = String(
+            inv.createdByName || matchedCreator?.fullName || matchedCreator?.name || matchedCreator?.username || ''
+          ).trim();
 
           const itemsSummary: string[] = [];
           if (Array.isArray(inv.items) && inv.items.length > 0) {
@@ -5334,6 +5342,7 @@ async function checkAndSendServerProformaReminders(overrides?: {
             `📋 <b>پیش‌فاکتور شماره:</b> <code>#${escapeTelegramHtml(toPersianDigitsServer(inv.invoiceNumber))}</code>`,
             `👤 <b>مشتری / طرف حساب:</b> <b>${escapeTelegramHtml(inv.customerName)}</b>`,
             inv.customerPhone ? `📞 <b>شماره تماس:</b> <code>${escapeTelegramHtml(toPersianDigitsServer(inv.customerPhone))}</code>` : '',
+            creatorName ? `👨‍💼 <b>ثبت‌کننده پیش‌فاکتور:</b> <b>${escapeTelegramHtml(creatorName)}</b>` : '',
             `📅 <b>تاریخ صدور:</b> ${escapeTelegramHtml(toPersianDigitsServer(inv.date))} (<b>${toPersianDigitsServer(days)} روز گذشته</b>)`,
             `💰 <b>مبلغ کل:</b> <b>${toPersianDigitsServer(formatPriceServer(inv.finalTotal))} ${escapeTelegramHtml(currency)}</b>`,
             ...(itemsSummary.length > 0 ? itemsSummary : [`📦 تعداد اقلام: ${toPersianDigitsServer(inv.items?.length || 0)} قلم`]),
@@ -5741,6 +5750,7 @@ interface ChequeReminderCandidate {
   counterpartyPhone?: string;
   accountHolder?: string;
   sourceLabel: string;
+  registrarName?: string;
   notes?: string;
 }
 
@@ -5753,6 +5763,19 @@ function collectActiveChequesForReminder(
   const purchases = Array.isArray(dbData?.purchaseInvoices) ? dbData.purchaseInvoices : [];
   const transactions = Array.isArray(dbData?.customerTransactions) ? dbData.customerTransactions : [];
   const customers = Array.isArray(dbData?.customers) ? dbData.customers : [];
+  const usersList = Array.isArray(dbData?.users) ? dbData.users : [];
+
+  const userMap = new Map<string, any>();
+  usersList.forEach((u: any) => {
+    if (u?.id) userMap.set(u.id, u);
+  });
+
+  const resolveRecordRegistrar = (rec: any): string => {
+    const direct = String(rec?.createdByName || rec?.recordedBy || '').trim();
+    if (direct) return direct;
+    const matched = rec?.createdById ? userMap.get(rec.createdById) : null;
+    return String(matched?.fullName || matched?.name || matched?.username || '').trim();
+  };
 
   const customerMap = new Map<string, any>();
   customers.forEach((c: any) => {
@@ -5790,6 +5813,7 @@ function collectActiveChequesForReminder(
       counterpartyPhone: inv.customerPhone || cust?.phone || '',
       accountHolder: inv.chequeName || '',
       sourceLabel: `فاکتور فروش #${inv.invoiceNumber || inv.id}`,
+      registrarName: resolveRecordRegistrar(inv),
       notes: inv.notes || '',
     });
   }
@@ -5816,6 +5840,7 @@ function collectActiveChequesForReminder(
       counterpartyPhone: pur.supplierPhone || '',
       accountHolder: pur.chequeName || '',
       sourceLabel: `فاکتور خرید #${pur.invoiceNumber || pur.id}`,
+      registrarName: resolveRecordRegistrar(pur),
       notes: pur.notes || '',
     });
   }
@@ -5852,6 +5877,7 @@ function collectActiveChequesForReminder(
       counterpartyPhone: cust?.phone || '',
       accountHolder: tx.bankName || '',
       sourceLabel: tx.title || (isPayable ? 'چک پرداختی دفتر حساب' : 'چک دریافتی دفتر حساب'),
+      registrarName: resolveRecordRegistrar(tx),
       notes: tx.notes || '',
     });
   }
@@ -5977,6 +6003,7 @@ async function checkAndSendServerChequeReminders(overrides?: {
           ? `🏦 <b>بانک / صاحب حساب:</b> ${escapeTelegramHtml(item.accountHolder)}`
           : '',
         `📄 <b>مستند ثبت:</b> ${escapeTelegramHtml(item.sourceLabel)}`,
+        item.registrarName ? `👨‍💼 <b>ثبت‌کننده:</b> <b>${escapeTelegramHtml(item.registrarName)}</b>` : '',
         item.notes ? `📝 <b>توضیحات:</b> <i>${escapeTelegramHtml(item.notes)}</i>` : '',
         `━━━━━━━━━━━━━━━━━━━━`,
         `🔔 <b>توصیه:</b> ${actionHint}`,
@@ -7687,6 +7714,7 @@ app.post('/api/telegram/webhook', async (req, res) => {
         firstName: senderLabel,
         chatId,
       },
+      createdByName: senderLabel,
       notes: `ثبت هوشمند از ${isTextInbound ? 'پیام متنی' : 'ویس'} تلگرام (${senderLabel}). متن: «${aiResult.transcript}»`,
       warehouseNotes: autoConfirmAllowed
         ? 'ثبت و افزایش موجودی خودکار بر اساس تنظیمات هوش مصنوعی'
@@ -7792,6 +7820,7 @@ app.post('/api/telegram/webhook', async (req, res) => {
     const replyText = [
       `✅ <b>حواله ورود کالا ثبت شد</b> (<code>${escapeTelegramHtml(receiptCode)}</code>)`,
       aiResult.supplierName ? `🏢 <b>تامین‌کننده/مبدأ:</b> ${escapeTelegramHtml(aiResult.supplierName)}` : '',
+      senderLabel ? `👨‍💼 <b>ثبت‌کننده:</b> <b>${escapeTelegramHtml(senderLabel)}</b>` : '',
       '',
       `📝 <b>متن پیاده‌سازی‌شده:</b>`,
       `<i>«${escapeTelegramHtml(aiResult.transcript)}»</i>`,

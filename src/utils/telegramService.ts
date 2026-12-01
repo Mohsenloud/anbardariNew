@@ -449,17 +449,62 @@ export function isTelegramConfigured(settings?: StoreSettings): boolean {
   );
 }
 
+function escapeTelegramHtml(text?: string | null): string {
+  if (!text) return '';
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function getActiveUserDisplayName(): string {
+  try {
+    const active = StorageService.getLoggedInUser();
+    return (active?.fullName || active?.name || active?.username || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function resolveTelegramRegistrarName(
+  explicitName?: string | null,
+  explicitId?: string | null,
+  fallbackToActiveUser = true
+): string {
+  const cleanName = (explicitName || '').trim();
+  if (cleanName) return cleanName;
+
+  if (explicitId) {
+    try {
+      const users = StorageService.getUsers();
+      const found = users.find((u) => u.id === explicitId);
+      const foundName = (found?.fullName || found?.name || found?.username || '').trim();
+      if (foundName) return foundName;
+    } catch {
+      // ignore
+    }
+  }
+
+  return fallbackToActiveUser ? getActiveUserDisplayName() : '';
+}
+
 export function formatInvoiceTelegramCaption(invoice: Invoice, settings?: StoreSettings): string {
   const store = settings?.storeName || 'سامانه حسابداری و فروشگاه';
   const currency = settings?.currency || 'تومان';
   const creatorInfo = resolveInvoiceCreatorInfo(invoice);
+  const registrarName =
+    creatorInfo.name ||
+    resolveTelegramRegistrarName(invoice.updatedByName, invoice.updatedById, true);
   const lines: string[] = [
     `🧾 <b>${invoice.isProforma ? 'پیش‌فاکتور' : 'فاکتور فروش'} شماره ${toPersianDigits(invoice.invoiceNumber)}</b>`,
-    `🏢 <b>فروشگاه:</b> ${store}`,
+    `🏢 <b>فروشگاه:</b> ${escapeTelegramHtml(store)}`,
+    registrarName
+      ? `👨‍💼 <b>ثبت‌کننده:</b> <b>${escapeTelegramHtml(registrarName)}</b>${creatorInfo.role ? ` (${escapeTelegramHtml(creatorInfo.role)})` : ''}`
+      : '',
     creatorInfo.hasCreator && creatorInfo.phone
       ? `☎️ <b>تلفن:</b> ${toPersianDigits(creatorInfo.phone)}`
       : '',
-    `👤 <b>خریدار:</b> ${invoice.customerName}`,
+    `👤 <b>خریدار:</b> ${escapeTelegramHtml(invoice.customerName)}`,
   ].filter(Boolean);
 
   if (invoice.customerPhone) {
@@ -475,7 +520,7 @@ export function formatInvoiceTelegramCaption(invoice: Invoice, settings?: StoreS
       const name = item.productName || item.name || 'کالا';
       const qty = toPersianDigits(item.quantity);
       const unit = item.unit ? ` ${item.unit}` : '';
-      lines.push(`▫️ ${toPersianDigits(idx + 1)}. ${name}: ${qty}${unit}`);
+      lines.push(`▫️ ${toPersianDigits(idx + 1)}. ${escapeTelegramHtml(name)}: ${qty}${escapeTelegramHtml(unit)}`);
     });
     if (invoice.items.length > 15) {
       lines.push(`▫️ <i>... و ${toPersianDigits(invoice.items.length - 15)} قلم دیگر</i>`);
@@ -491,13 +536,24 @@ export function formatInvoiceTelegramCaption(invoice: Invoice, settings?: StoreS
 export function formatExitSlipTelegramCaption(
   invoice: Invoice,
   slipLog: ExitSlipData,
-  settings?: StoreSettings
+  settings?: StoreSettings,
+  currentUser?: AppUser
 ): string {
   const warehouse = settings?.originWarehouseName || 'انبار مرکزی';
+  const creatorInfo = resolveInvoiceCreatorInfo(invoice);
+  const currentUserName = (currentUser?.fullName || currentUser?.name || currentUser?.username || '').trim();
+  const delivererName = (slipLog.deliveredBy || '').trim();
+  const registrarName =
+    delivererName ||
+    currentUserName ||
+    (slipLog.lastPrintedBy || '').trim() ||
+    creatorInfo.name ||
+    getActiveUserDisplayName();
+
   const lines: string[] = [
     `🚚 <b>حواله خروج انبار - فاکتور شماره ${invoice.invoiceNumber}</b>`,
-    `🏢 <b>انبار مبدأ:</b> ${warehouse}`,
-    `👤 <b>تحویل‌گیرنده / راننده:</b> ${slipLog.receiverName || invoice.customerName}`,
+    `🏢 <b>انبار مبدأ:</b> ${escapeTelegramHtml(warehouse)}`,
+    `👤 <b>تحویل‌گیرنده / راننده:</b> ${escapeTelegramHtml(slipLog.receiverName || invoice.customerName)}`,
   ];
 
   if (slipLog.receiverPhone || invoice.customerPhone) {
@@ -505,19 +561,25 @@ export function formatExitSlipTelegramCaption(
   }
 
   if (slipLog.vehicleInfo) {
-    lines.push(`🚛 <b>مشخصات خودرو:</b> ${toPersianDigits(slipLog.vehicleInfo)}`);
+    lines.push(`🚛 <b>مشخصات خودرو:</b> ${escapeTelegramHtml(toPersianDigits(slipLog.vehicleInfo))}`);
   }
 
   if (slipLog.deliveredAt) {
     lines.push(`🕒 <b>زمان تایید خروج:</b> ${toPersianDigits(slipLog.deliveredAt)}`);
   }
 
-  if (slipLog.deliveredBy) {
-    lines.push(`👨‍💼 <b>انباردار مسئول:</b> ${slipLog.deliveredBy}`);
+  if (delivererName) {
+    lines.push(`👨‍💼 <b>انباردار مسئول:</b> ${escapeTelegramHtml(delivererName)}`);
+  } else if (registrarName) {
+    lines.push(`👨‍💼 <b>ثبت‌کننده حواله:</b> ${escapeTelegramHtml(registrarName)}`);
+  }
+
+  if (creatorInfo.hasCreator && creatorInfo.name && creatorInfo.name !== (delivererName || registrarName)) {
+    lines.push(`🧾 <b>ثبت‌کننده فاکتور:</b> ${escapeTelegramHtml(creatorInfo.name)}`);
   }
 
   if (slipLog.deliveryNotes) {
-    lines.push(`📝 <b>توضیحات:</b> ${slipLog.deliveryNotes}`);
+    lines.push(`📝 <b>توضیحات:</b> ${escapeTelegramHtml(slipLog.deliveryNotes)}`);
   }
 
   lines.push('');
@@ -531,10 +593,16 @@ export function formatInboundReceiptTelegramCaption(
   settings?: StoreSettings
 ): string {
   const warehouse = settings?.originWarehouseName || 'انبار مرکزی';
+  const registrarName = resolveTelegramRegistrarName(
+    receipt.createdByName || receipt.voiceSender?.firstName || receipt.voiceSender?.username,
+    receipt.createdById,
+    true
+  );
+  const verifierName = (receipt.verifiedBy || '').trim();
   const lines: string[] = [
     `📥 <b>رسید ورود کالا به انبار - شماره #${receipt.receiptNumber}</b>`,
-    `🏢 <b>انبار مقصد:</b> ${warehouse}`,
-    `👤 <b>تامین‌کننده:</b> ${receipt.supplierName}`,
+    `🏢 <b>انبار مقصد:</b> ${escapeTelegramHtml(warehouse)}`,
+    `👤 <b>تامین‌کننده:</b> ${escapeTelegramHtml(receipt.supplierName)}`,
   ];
 
   if (receipt.purchaseInvoiceNumber) {
@@ -543,8 +611,12 @@ export function formatInboundReceiptTelegramCaption(
 
   lines.push(`📦 <b>تعداد اقلام:</b> ${toPersianDigits(receipt.items?.length || 0)} قلم (${toPersianDigits(receipt.totalReceivedQuantity || receipt.totalExpectedQuantity || 0)} واحد)`);
 
-  if (receipt.verifiedBy) {
-    lines.push(`👨‍💼 <b>انباردار تاییدکننده:</b> ${receipt.verifiedBy}`);
+  if (verifierName) {
+    lines.push(`👨‍💼 <b>انباردار تاییدکننده:</b> ${escapeTelegramHtml(verifierName)}`);
+  }
+
+  if (registrarName && registrarName !== verifierName) {
+    lines.push(`✍️ <b>ثبت‌کننده:</b> ${escapeTelegramHtml(registrarName)}`);
   }
 
   if (receipt.verifiedDate) {
@@ -577,25 +649,35 @@ export function formatInvoiceTextReport(invoice: Invoice, settings?: StoreSettin
       const lineTotal = toPersianDigits(
         formatPrice(item.total || ((item.quantity || 1) * (item.unitPrice || item.price || 0)))
       );
-      itemsLines.push(`  ▫️ ${num}. <b>${name}</b>: ${qty}${unit} × ${unitPrice} = <b>${lineTotal} ${currency}</b>`);
+      itemsLines.push(`  ▫️ ${num}. <b>${escapeTelegramHtml(name)}</b>: ${qty}${escapeTelegramHtml(unit)} × ${unitPrice} = <b>${lineTotal} ${currency}</b>`);
     });
   }
 
   const creatorInfo = resolveInvoiceCreatorInfo(invoice);
+  const registrarName =
+    creatorInfo.name ||
+    resolveTelegramRegistrarName(invoice.updatedByName, invoice.updatedById, true);
+  const editorName = (invoice.updatedByName || '').trim();
   const lines = [
     `🧾 <b>گزارش ثبت فاکتور فروش</b>`,
     `▫️ شماره فاکتور: <code>${toPersianDigits(invoice.invoiceNumber)}</code>`,
-    `▫️ خریدار: <b>${invoice.customerName}</b>`,
+    `▫️ خریدار: <b>${escapeTelegramHtml(invoice.customerName)}</b>`,
     invoice.customerPhone ? `▫️ تلفن: <code>${toPersianDigits(invoice.customerPhone)}</code>` : '',
     `▫️ تاریخ صدور: ${toPersianDigits(invoice.date)}`,
+    registrarName
+      ? `▫️ ثبت‌کننده: <b>${escapeTelegramHtml(registrarName)}</b>${creatorInfo.role ? ` (${escapeTelegramHtml(creatorInfo.role)})` : ''}`
+      : '',
+    editorName && editorName !== registrarName
+      ? `▫️ آخرین ویرایش‌کننده: <b>${escapeTelegramHtml(editorName)}</b>`
+      : '',
     creatorInfo.hasCreator && creatorInfo.phone
       ? `▫️ تلفن بخش فروش: <code>${toPersianDigits(creatorInfo.phone)}</code>`
       : '',
     ...(itemsLines.length > 0 ? itemsLines : [`▫️ تعداد اقلام: ${toPersianDigits(invoice.items?.length || 0)} قلم کالا`]),
     `▫️ مبلغ کل فاکتور: <b>${toPersianDigits(formatPrice(invoice.finalTotal))} ${currency}</b>`,
     `▫️ وضعیت پرداخت: ${invoice.paymentStatus === 'paid' ? '✅ تسویه کامل شده' : invoice.paymentStatus === 'partial' ? '⚠️ بیعانه / بخشی' : '⏳ نسیه / حساب دفتری'}`,
-    invoice.notes ? `▫️ توضیحات: <i>«${invoice.notes}»</i>` : '',
-    store ? `🏪 <i>${store}</i>` : '',
+    invoice.notes ? `▫️ توضیحات: <i>«${escapeTelegramHtml(invoice.notes)}»</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
   return lines.join('\n');
 }
@@ -622,22 +704,31 @@ export function formatPurchaseInvoiceTextReport(purchaseInvoice: PurchaseInvoice
       const unit = item.unit ? ` ${item.unit}` : '';
       const unitPrice = toPersianDigits(formatPrice(item.buyPrice || 0));
       const lineTotal = toPersianDigits(formatPrice(item.total || ((item.quantity || 1) * (item.buyPrice || 0))));
-      itemsLines.push(`  ▫️ ${num}. <b>${name}</b>: ${qty}${unit} × ${unitPrice} = <b>${lineTotal} ${currency}</b>`);
+      itemsLines.push(`  ▫️ ${num}. <b>${escapeTelegramHtml(name)}</b>: ${qty}${escapeTelegramHtml(unit)} × ${unitPrice} = <b>${lineTotal} ${currency}</b>`);
     });
   }
+
+  const registrarName = resolveTelegramRegistrarName(
+    purchaseInvoice.createdByName,
+    purchaseInvoice.createdById,
+    true
+  );
 
   const lines = [
     `🛒 <b>گزارش ثبت فاکتور خرید کالا</b>`,
     `▫️ شماره فاکتور: <code>${toPersianDigits(purchaseInvoice.invoiceNumber)}</code>`,
-    `▫️ تامین‌کننده: <b>${purchaseInvoice.supplierName}</b>`,
+    `▫️ تامین‌کننده: <b>${escapeTelegramHtml(purchaseInvoice.supplierName)}</b>`,
     purchaseInvoice.supplierPhone ? `▫️ تلفن: <code>${toPersianDigits(purchaseInvoice.supplierPhone)}</code>` : '',
     `▫️ تاریخ صدور: ${toPersianDigits(purchaseInvoice.date)}`,
+    registrarName
+      ? `▫️ ثبت‌کننده: <b>${escapeTelegramHtml(registrarName)}</b>${purchaseInvoice.createdByRole ? ` (${escapeTelegramHtml(purchaseInvoice.createdByRole)})` : ''}`
+      : '',
     ...(itemsLines.length > 0 ? itemsLines : [`▫️ تعداد اقلام: ${toPersianDigits(purchaseInvoice.items?.length || 0)} قلم کالا`]),
     `▫️ مبلغ نهایی: <b>${toPersianDigits(formatPrice(purchaseInvoice.finalTotal))} ${currency}</b>`,
     `▫️ وضعیت پرداخت: ${paymentLabel}`,
     purchaseInvoice.inboundReceiptId ? `▫️ وضعیت انبار: 📦 حواله ورود به انبار صادر شد` : '',
-    purchaseInvoice.notes ? `▫️ توضیحات: <i>«${purchaseInvoice.notes}»</i>` : '',
-    store ? `🏪 <i>${store}</i>` : '',
+    purchaseInvoice.notes ? `▫️ توضیحات: <i>«${escapeTelegramHtml(purchaseInvoice.notes)}»</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
   return lines.join('\n');
 }
@@ -661,25 +752,31 @@ export function formatProformaTextReport(invoice: Invoice, settings?: StoreSetti
       const lineTotal = toPersianDigits(
         formatPrice(item.total || ((item.quantity || 1) * (item.unitPrice || item.price || 0)))
       );
-      itemsLines.push(`  ▫️ ${num}. <b>${name}</b>: ${qty}${unit} × ${unitPrice} = <b>${lineTotal} ${currency}</b>`);
+      itemsLines.push(`  ▫️ ${num}. <b>${escapeTelegramHtml(name)}</b>: ${qty}${escapeTelegramHtml(unit)} × ${unitPrice} = <b>${lineTotal} ${currency}</b>`);
     });
   }
 
   const creatorInfo = resolveInvoiceCreatorInfo(invoice);
+  const registrarName =
+    creatorInfo.name ||
+    resolveTelegramRegistrarName(invoice.updatedByName, invoice.updatedById, true);
   const lines = [
     `📑 <b>گزارش صدور پیش‌فاکتور</b>`,
     `▫️ شماره: <code>${toPersianDigits(invoice.invoiceNumber)}</code>`,
-    `▫️ مشتری: <b>${invoice.customerName}</b>`,
+    `▫️ مشتری: <b>${escapeTelegramHtml(invoice.customerName)}</b>`,
     invoice.customerPhone ? `▫️ تلفن: <code>${toPersianDigits(invoice.customerPhone)}</code>` : '',
     `▫️ تاریخ صدور: ${toPersianDigits(invoice.date)}`,
+    registrarName
+      ? `▫️ ثبت‌کننده: <b>${escapeTelegramHtml(registrarName)}</b>${creatorInfo.role ? ` (${escapeTelegramHtml(creatorInfo.role)})` : ''}`
+      : '',
     creatorInfo.hasCreator && creatorInfo.phone
       ? `▫️ تلفن بخش فروش: <code>${toPersianDigits(creatorInfo.phone)}</code>`
       : '',
     ...(itemsLines.length > 0 ? itemsLines : [`▫️ تعداد اقلام: ${toPersianDigits(invoice.items.length)} قلم کالا`]),
     `▫️ مبلغ برآورد: <b>${toPersianDigits(formatPrice(invoice.finalTotal))} ${currency}</b>`,
     `▫️ وضعیت: ⏳ در انتظار تایید مشتری`,
-    invoice.notes ? `▫️ توضیحات: <i>«${invoice.notes}»</i>` : '',
-    store ? `🏪 <i>${store}</i>` : '',
+    invoice.notes ? `▫️ توضیحات: <i>«${escapeTelegramHtml(invoice.notes)}»</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
   return lines.join('\n');
 }
@@ -690,6 +787,7 @@ export function formatProformaTextReport(invoice: Invoice, settings?: StoreSetti
 export function formatProformaFollowUpWarningReport(invoice: Invoice, daysPassed: number, settings?: StoreSettings): string {
   const store = settings?.storeName || 'سامانه حسابداری و بازرگانی';
   const currency = settings?.currency || 'تومان';
+  const creatorInfo = resolveInvoiceCreatorInfo(invoice);
 
   const itemsSummary: string[] = [];
   if (invoice.items && invoice.items.length > 0) {
@@ -699,7 +797,7 @@ export function formatProformaFollowUpWarningReport(invoice: Invoice, daysPassed
       const name = item.productName || item.name || 'کالای بدون عنوان';
       const qty = toPersianDigits(item.quantity);
       const unit = item.unit ? ` ${item.unit}` : '';
-      itemsSummary.push(`  ▫️ ${num}. ${name}: ${qty}${unit}`);
+      itemsSummary.push(`  ▫️ ${num}. ${escapeTelegramHtml(name)}: ${qty}${escapeTelegramHtml(unit)}`);
     });
     if (invoice.items.length > 10) {
       itemsSummary.push(`  ▫️ <i>... و ${toPersianDigits(invoice.items.length - 10)} قلم دیگر</i>`);
@@ -710,15 +808,18 @@ export function formatProformaFollowUpWarningReport(invoice: Invoice, daysPassed
     `⚠️ <b>هشدار پیگیری پیش‌فاکتور (گذشت ${toPersianDigits(daysPassed)} روز)</b>`,
     `━━━━━━━━━━━━━━━━━━━━`,
     `📋 <b>پیش‌فاکتور شماره:</b> <code>#${toPersianDigits(invoice.invoiceNumber)}</code>`,
-    `👤 <b>مشتری / طرف حساب:</b> <b>${invoice.customerName}</b>`,
+    `👤 <b>مشتری / طرف حساب:</b> <b>${escapeTelegramHtml(invoice.customerName)}</b>`,
     invoice.customerPhone ? `📞 <b>شماره تماس:</b> <code>${toPersianDigits(invoice.customerPhone)}</code>` : '',
+    creatorInfo.hasCreator && creatorInfo.name
+      ? `👨‍💼 <b>ثبت‌کننده پیش‌فاکتور:</b> <b>${escapeTelegramHtml(creatorInfo.name)}</b>`
+      : '',
     `📅 <b>تاریخ صدور:</b> ${toPersianDigits(invoice.date)} (<b>${toPersianDigits(daysPassed)} روز گذشته</b>)`,
     `💰 <b>مبلغ کل:</b> <b>${toPersianDigits(formatPrice(invoice.finalTotal))} ${currency}</b>`,
     ...(itemsSummary.length > 0 ? itemsSummary : [`📦 تعداد اقلام: ${toPersianDigits(invoice.items?.length || 0)} قلم`]),
     `━━━━━━━━━━━━━━━━━━━━`,
     `🔔 <b>اقدام لازم:</b>`,
     `بیش از ۷ روز از صدور این پیش‌فاکتور سپری شده است. لطفاً جهت پیگیری سفارش با مشتری تماس حاصل فرمایید تا در صورت تایید، آن را به <b>فاکتور فروش</b> تبدیل فرمایید.`,
-    store ? `🏪 <i>${store}</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
 
   return lines.join('\n');
@@ -730,16 +831,22 @@ export function formatProformaFollowUpWarningReport(invoice: Invoice, daysPassed
 export function formatInboundReceiptIssueTextReport(receipt: InboundReceipt, settings?: StoreSettings): string {
   const store = settings?.storeName || 'سامانه بازرگانی و انبارداری';
   const warehouse = settings?.originWarehouseName || 'انبار مرکزی';
+  const registrarName = resolveTelegramRegistrarName(
+    receipt.createdByName || receipt.voiceSender?.firstName || receipt.voiceSender?.username,
+    receipt.createdById,
+    true
+  );
   const lines = [
     `📥 <b>گزارش صدور حواله ورود کالا به انبار</b>`,
     `▫️ شماره حواله: <code>#${toPersianDigits(receipt.receiptNumber)}</code>`,
-    `▫️ تامین‌کننده: <b>${receipt.supplierName}</b>`,
+    `▫️ تامین‌کننده: <b>${escapeTelegramHtml(receipt.supplierName)}</b>`,
     `▫️ فاکتور خرید متناظر: <code>${toPersianDigits(receipt.purchaseInvoiceNumber)}</code>`,
-    `▫️ انبار مقصد: ${warehouse}`,
+    `▫️ انبار مقصد: ${escapeTelegramHtml(warehouse)}`,
     `▫️ تعداد اقلام وارده: ${toPersianDigits(receipt.items.length)} قلم (${toPersianDigits(receipt.totalExpectedQuantity)} واحد)`,
     `▫️ تاریخ صدور: ${toPersianDigits(receipt.date)}`,
+    registrarName ? `▫️ ثبت‌کننده: <b>${escapeTelegramHtml(registrarName)}</b>` : '',
     `▫️ وضعیت: ⏳ در انتظار شمارش و تایید انباردار`,
-    store ? `🏪 <i>${store}</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
   return lines.join('\n');
 }
@@ -750,17 +857,24 @@ export function formatInboundReceiptIssueTextReport(receipt: InboundReceipt, set
 export function formatInboundReceiptConfirmTextReport(receipt: InboundReceipt, settings?: StoreSettings): string {
   const store = settings?.storeName || 'سامانه بازرگانی و انبارداری';
   const hasDiscrepancy = receipt.status === 'has_discrepancy' || receipt.totalDiscrepancy !== 0;
+  const verifierName = resolveTelegramRegistrarName(receipt.verifiedBy, undefined, true);
+  const registrarName = resolveTelegramRegistrarName(
+    receipt.createdByName || receipt.voiceSender?.firstName || receipt.voiceSender?.username,
+    receipt.createdById,
+    false
+  );
   const lines = [
     `✅ <b>گزارش تایید ورود و تخلیه کالا در انبار</b>`,
     `▫️ شماره حواله: <code>#${toPersianDigits(receipt.receiptNumber)}</code>`,
-    `▫️ تامین‌کننده: <b>${receipt.supplierName}</b>`,
+    `▫️ تامین‌کننده: <b>${escapeTelegramHtml(receipt.supplierName)}</b>`,
     `▫️ فاکتور خرید: <code>${toPersianDigits(receipt.purchaseInvoiceNumber)}</code>`,
     `▫️ وضعیت شمارش: ${hasDiscrepancy ? `⚠️ تایید با مغایرت (${toPersianDigits(Math.abs(receipt.totalDiscrepancy))} واحد ${receipt.totalDiscrepancy < 0 ? 'کسری' : 'مازاد'})` : '✅ تایید کامل و ثبت قطعی در کاردکس'}`,
     `▫️ تعداد تحویل‌شده: <b>${toPersianDigits(receipt.totalReceivedQuantity)} از ${toPersianDigits(receipt.totalExpectedQuantity)} واحد</b>`,
-    receipt.verifiedBy ? `▫️ انباردار تاییدکننده: <b>${receipt.verifiedBy}</b>` : '',
+    verifierName ? `▫️ انباردار تاییدکننده: <b>${escapeTelegramHtml(verifierName)}</b>` : '',
+    registrarName && registrarName !== verifierName ? `▫️ ثبت‌کننده اولیه: <b>${escapeTelegramHtml(registrarName)}</b>` : '',
     receipt.verifiedDate ? `▫️ زمان تایید: ${toPersianDigits(receipt.verifiedDate)}` : '',
-    receipt.warehouseNotes ? `▫️ یادداشت انباردار: <i>«${receipt.warehouseNotes}»</i>` : '',
-    store ? `🏪 <i>${store}</i>` : '',
+    receipt.warehouseNotes ? `▫️ یادداشت انباردار: <i>«${escapeTelegramHtml(receipt.warehouseNotes)}»</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
   return lines.join('\n');
 }
@@ -768,20 +882,31 @@ export function formatInboundReceiptConfirmTextReport(receipt: InboundReceipt, s
 /**
  * گزارش متنی صدور حواله خروج کالا از انبار
  */
-export function formatExitSlipIssueTextReport(invoice: Invoice, exitSlipNumber?: string, settings?: StoreSettings): string {
+export function formatExitSlipIssueTextReport(
+  invoice: Invoice,
+  exitSlipNumber?: string,
+  settings?: StoreSettings,
+  currentUser?: AppUser
+): string {
   const store = settings?.storeName || 'سامانه بازرگانی و انبارداری';
   const warehouse = settings?.originWarehouseName || 'انبار مرکزی';
+  const creatorInfo = resolveInvoiceCreatorInfo(invoice);
+  const registrarName =
+    (currentUser?.fullName || currentUser?.name || currentUser?.username || '').trim() ||
+    creatorInfo.name ||
+    resolveTelegramRegistrarName(invoice.updatedByName, invoice.updatedById, true);
   const lines = [
     `📤 <b>گزارش صدور حواله خروج کالا</b>`,
     `▫️ فاکتور متناظر: <code>${toPersianDigits(invoice.invoiceNumber)}</code>`,
     exitSlipNumber ? `▫️ شماره حواله خروج: <code>${toPersianDigits(exitSlipNumber)}</code>` : '',
-    `▫️ انبار مبدأ: ${warehouse}`,
-    `▫️ خریدار: <b>${invoice.customerName}</b>`,
+    `▫️ انبار مبدأ: ${escapeTelegramHtml(warehouse)}`,
+    `▫️ خریدار: <b>${escapeTelegramHtml(invoice.customerName)}</b>`,
     invoice.customerPhone ? `▫️ تلفن خریدار: <code>${toPersianDigits(invoice.customerPhone)}</code>` : '',
     `▫️ تعداد اقلام حواله: ${toPersianDigits(invoice.items.length)} قلم کالا`,
     `▫️ تاریخ صدور: ${toPersianDigits(invoice.date)}`,
+    registrarName ? `▫️ ثبت‌کننده: <b>${escapeTelegramHtml(registrarName)}</b>` : '',
     `▫️ وضعیت: ⏳ در انتظار بارگیری و تحویل نهایی`,
-    store ? `🏪 <i>${store}</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
   return lines.join('\n');
 }
@@ -789,20 +914,33 @@ export function formatExitSlipIssueTextReport(invoice: Invoice, exitSlipNumber?:
 /**
  * گزارش متنی تایید خروج و تحویل بار به راننده / مشتری
  */
-export function formatExitSlipConfirmTextReport(invoice: Invoice, slipLog: ExitSlipData, settings?: StoreSettings): string {
+export function formatExitSlipConfirmTextReport(
+  invoice: Invoice,
+  slipLog: ExitSlipData,
+  settings?: StoreSettings,
+  currentUser?: AppUser
+): string {
   const store = settings?.storeName || 'سامانه بازرگانی و انبارداری';
   const warehouse = settings?.originWarehouseName || 'انبار مرکزی';
+  const creatorInfo = resolveInvoiceCreatorInfo(invoice);
+  const delivererName =
+    (slipLog.deliveredBy || '').trim() ||
+    (currentUser?.fullName || currentUser?.name || currentUser?.username || '').trim() ||
+    getActiveUserDisplayName();
   const lines = [
     `🚚 <b>گزارش تایید تحویل و خروج قطعی از انبار</b>`,
     `▫️ فاکتور فروش: <code>${toPersianDigits(invoice.invoiceNumber)}</code>`,
-    `▫️ انبار مبدأ: ${warehouse}`,
-    `▫️ تحویل‌گیرنده: <b>${slipLog.receiverName || invoice.customerName}</b>`,
+    `▫️ انبار مبدأ: ${escapeTelegramHtml(warehouse)}`,
+    `▫️ تحویل‌گیرنده: <b>${escapeTelegramHtml(slipLog.receiverName || invoice.customerName)}</b>`,
     (slipLog.receiverPhone || invoice.customerPhone) ? `▫️ تلفن تماس: <code>${toPersianDigits(slipLog.receiverPhone || invoice.customerPhone || '')}</code>` : '',
-    slipLog.vehicleInfo ? `▫️ مشخصات خودرو / باربری: <b>${toPersianDigits(slipLog.vehicleInfo)}</b>` : '',
-    slipLog.deliveredBy ? `▫️ انباردار تحویل‌دهنده: <b>${slipLog.deliveredBy}</b>` : '',
+    slipLog.vehicleInfo ? `▫️ مشخصات خودرو / باربری: <b>${escapeTelegramHtml(toPersianDigits(slipLog.vehicleInfo))}</b>` : '',
+    delivererName ? `▫️ انباردار تحویل‌دهنده: <b>${escapeTelegramHtml(delivererName)}</b>` : '',
+    creatorInfo.hasCreator && creatorInfo.name && creatorInfo.name !== delivererName
+      ? `▫️ ثبت‌کننده فاکتور: <b>${escapeTelegramHtml(creatorInfo.name)}</b>`
+      : '',
     slipLog.deliveredAt ? `▫️ زمان خروج بار: ${toPersianDigits(slipLog.deliveredAt)}` : '',
-    slipLog.deliveryNotes ? `▫️ توضیحات: <i>«${slipLog.deliveryNotes}»</i>` : '',
-    store ? `🏪 <i>${store}</i>` : '',
+    slipLog.deliveryNotes ? `▫️ توضیحات: <i>«${escapeTelegramHtml(slipLog.deliveryNotes)}»</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
   return lines.join('\n');
 }
@@ -832,16 +970,18 @@ export function formatCustomerPaymentTelegramReport(
     ? PAYMENT_METHOD_MAP[txn.paymentMethod] || txn.paymentMethod
     : 'واریز بانکی / نقدی';
 
+  const registrarName = resolveTelegramRegistrarName(txn.recordedBy, undefined, true);
+
   const lines = [
     `💵 <b>رسید دریافت وجه از مشتری</b>`,
-    `▫️ نام خریدار: <b>${txn.customerName}</b>`,
+    `▫️ نام خریدار: <b>${escapeTelegramHtml(txn.customerName)}</b>`,
     customer?.phone ? `▫️ شماره تماس: <code>${toPersianDigits(customer.phone)}</code>` : '',
     `▫️ مبلغ دریافتی: <b>${toPersianDigits(formatPrice(txn.amount))} ${currency}</b>`,
-    `▫️ روش دریافت: <b>${methodLabel}</b>`,
-    txn.title ? `▫️ بابت / عنوان سند: <i>«${txn.title}»</i>` : '',
+    `▫️ روش دریافت: <b>${escapeTelegramHtml(methodLabel)}</b>`,
+    txn.title ? `▫️ بابت / عنوان سند: <i>«${escapeTelegramHtml(txn.title)}»</i>` : '',
     txn.invoiceNumber ? `▫️ مربوط به فاکتور: شماره <code>${toPersianDigits(txn.invoiceNumber)}</code>` : '',
     txn.trackingNumber ? `▫️ شماره پیگیری / ارجاع / صیادی: <code>${toPersianDigits(txn.trackingNumber)}</code>` : '',
-    txn.bankName ? `▫️ حساب / بانک مقصد: <b>${txn.bankName}</b>` : '',
+    txn.bankName ? `▫️ حساب / بانک مقصد: <b>${escapeTelegramHtml(txn.bankName)}</b>` : '',
     txn.chequeDueDate ? `▫️ سررسید چک: <b>${toPersianDigits(txn.chequeDueDate)}</b>` : '',
     `▫️ تاریخ ثبت: ${toPersianDigits(txn.date)}`,
     balanceAfter !== undefined
@@ -853,9 +993,9 @@ export function formatCustomerPaymentTelegramReport(
             : '✅ تسویه حساب کامل (صفر)'
         }</b>`
       : '',
-    txn.recordedBy ? `▫️ ثبت‌کننده: ${txn.recordedBy}` : '',
-    txn.notes ? `▫️ توضیحات: <i>«${txn.notes}»</i>` : '',
-    store ? `🏪 <i>${store}</i>` : '',
+    registrarName ? `▫️ ثبت‌کننده: <b>${escapeTelegramHtml(registrarName)}</b>` : '',
+    txn.notes ? `▫️ توضیحات: <i>«${escapeTelegramHtml(txn.notes)}»</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
 
   return lines.join('\n');
@@ -885,17 +1025,18 @@ export function formatSupplierPaymentTelegramReport(params: {
   const methodLabel = params.paymentMethod
     ? PAYMENT_METHOD_MAP[params.paymentMethod] || params.paymentMethod
     : 'واریز بانکی / نقدی';
+  const registrarName = resolveTelegramRegistrarName(params.recordedBy, undefined, true);
 
   const lines = [
     `💳 <b>رسید پرداخت وجه به تامین‌کننده</b>`,
-    `▫️ تامین‌کننده / فروشنده: <b>${params.supplierName}</b>`,
+    `▫️ تامین‌کننده / فروشنده: <b>${escapeTelegramHtml(params.supplierName)}</b>`,
     params.supplierPhone ? `▫️ شماره تماس: <code>${toPersianDigits(params.supplierPhone)}</code>` : '',
     `▫️ مبلغ پرداختی: <b>${toPersianDigits(formatPrice(params.amount))} ${currency}</b>`,
-    `▫️ روش پرداخت: <b>${methodLabel}</b>`,
-    params.title ? `▫️ بابت / عنوان سند: <i>«${params.title}»</i>` : '',
+    `▫️ روش پرداخت: <b>${escapeTelegramHtml(methodLabel)}</b>`,
+    params.title ? `▫️ بابت / عنوان سند: <i>«${escapeTelegramHtml(params.title)}»</i>` : '',
     params.invoiceNumber ? `▫️ مربوط به فاکتور خرید: شماره <code>${toPersianDigits(params.invoiceNumber)}</code>` : '',
     params.trackingNumber ? `▫️ شماره پیگیری / ارجاع / چک: <code>${toPersianDigits(params.trackingNumber)}</code>` : '',
-    params.bankName ? `▫️ بانک / حساب مبدأ: <b>${params.bankName}</b>` : '',
+    params.bankName ? `▫️ بانک / حساب مبدأ: <b>${escapeTelegramHtml(params.bankName)}</b>` : '',
     params.chequeDueDate ? `▫️ تاریخ سررسید چک: <b>${toPersianDigits(params.chequeDueDate)}</b>` : '',
     `▫️ تاریخ پرداخت: ${toPersianDigits(params.date || getCurrentJalaliDate())}`,
     params.balanceAfter !== undefined
@@ -907,9 +1048,9 @@ export function formatSupplierPaymentTelegramReport(params: {
             : '✅ تسویه حساب کامل (صفر)'
         }</b>`
       : '',
-    params.recordedBy ? `▫️ ثبت‌کننده: ${params.recordedBy}` : '',
-    params.notes ? `▫️ توضیحات: <i>«${params.notes}»</i>` : '',
-    store ? `🏪 <i>${store}</i>` : '',
+    registrarName ? `▫️ ثبت‌کننده: <b>${escapeTelegramHtml(registrarName)}</b>` : '',
+    params.notes ? `▫️ توضیحات: <i>«${escapeTelegramHtml(params.notes)}»</i>` : '',
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
 
   return lines.join('\n');
@@ -1822,8 +1963,8 @@ export async function autoSendExitSlipReportToTelegram(
 
     if (sendMode === 'text_only' || !isConfirmation || !slipLog) {
       const textReport = (isConfirmation && slipLog)
-        ? formatExitSlipConfirmTextReport(invoice, slipLog, settings)
-        : formatExitSlipIssueTextReport(invoice, slipLog?.slipNumber, settings);
+        ? formatExitSlipConfirmTextReport(invoice, slipLog, settings, currentUser)
+        : formatExitSlipIssueTextReport(invoice, slipLog?.slipNumber, settings, currentUser);
 
       const res = await sendTelegramTextMessage({
         botToken,
@@ -1848,13 +1989,13 @@ export async function autoSendExitSlipReportToTelegram(
     // حالت PDF برای تایید خروج
     const pdfResult = await generateExitSlipPdfBlob(invoice, slipLog, settings, currentUser);
     if (!pdfResult.success || !pdfResult.blob) {
-      const textReport = formatExitSlipConfirmTextReport(invoice, slipLog, settings);
+      const textReport = formatExitSlipConfirmTextReport(invoice, slipLog, settings, currentUser);
       await sendTelegramTextMessage({ botToken, chatId, text: textReport });
       return true;
     }
 
     const filename = `برگه_خروج_انبار_فاکتور_${invoice.invoiceNumber}.pdf`;
-    const caption = formatExitSlipTelegramCaption(invoice, slipLog, settings);
+    const caption = formatExitSlipTelegramCaption(invoice, slipLog, settings, currentUser);
 
     const sendResult = await sendPdfToTelegram({
       botToken,
@@ -1866,7 +2007,7 @@ export async function autoSendExitSlipReportToTelegram(
 
     if (sendResult.success) {
       if (sendMode === 'both') {
-        const textReport = formatExitSlipConfirmTextReport(invoice, slipLog, settings);
+        const textReport = formatExitSlipConfirmTextReport(invoice, slipLog, settings, currentUser);
         await sendTelegramTextMessage({ botToken, chatId, text: textReport });
       }
       callbacks?.onSuccess?.(`حواله خروج فاکتور شماره ${invoice.invoiceNumber} با موفقیت به تلگرام ارسال شد.`);
@@ -2266,18 +2407,18 @@ export function formatCustomerFollowUpReminderText(
   const dueDate = targetNote?.nextFollowUpDate || customer.nextFollowUpDate || todayJalali;
   const noteText = targetNote?.note || customer.notes || 'یادآوری تماس و پیگیری وضعیت سفارش مشتری';
   const noteDate = targetNote?.date || customer.createdAt || todayJalali;
-  const createdBy = targetNote?.createdBy || 'مدیریت';
+  const createdBy = resolveTelegramRegistrarName(targetNote?.createdBy, undefined, true) || 'مدیریت';
 
   const lines = [
     `🔔 <b>یادآوری تماس با مشتری (موعد پیگیری مذاکره)</b>`,
     `━━━━━━━━━━━━━━━━━━━━`,
-    `👤 <b>نام مشتری / طرف‌حساب:</b> <b>${customer.name}</b>${customer.customerType === 'colleague' ? ' (همکار / عمده)' : ''}`,
+    `👤 <b>نام مشتری / طرف‌حساب:</b> <b>${escapeTelegramHtml(customer.name)}</b>${customer.customerType === 'colleague' ? ' (همکار / عمده)' : ''}`,
     customer.phone ? `📞 <b>شماره تماس:</b> <code>${toPersianDigits(customer.phone)}</code>` : '',
     `📅 <b>تاریخ یادآور تماس:</b> <b>${toPersianDigits(dueDate)}</b>${dueDate === todayJalali ? ' (موعد امروز)' : ''}`,
     `📝 <b>متن یادداشت مذاکره:</b>`,
-    `<i>«${noteText}»</i>`,
+    `<i>«${escapeTelegramHtml(noteText)}»</i>`,
     `🗓️ <b>تاریخ ثبت مذاکره:</b> ${toPersianDigits(noteDate)}`,
-    createdBy ? `👨‍💼 <b>ثبت‌کننده:</b> ${createdBy}` : '',
+    createdBy ? `👨‍💼 <b>ثبت‌کننده:</b> <b>${escapeTelegramHtml(createdBy)}</b>` : '',
     `━━━━━━━━━━━━━━━━━━━━`,
     `📌 <b>اقدام لازم:</b> زمان یادآوری تماس با <b>${customer.name}</b> فرا رسیده است. لطفاً جهت پیگیری مذاکرات و هماهنگی سفارش با مشتری تماس حاصل فرمایید.`,
     store ? `🏪 <i>${store}</i>` : '',
