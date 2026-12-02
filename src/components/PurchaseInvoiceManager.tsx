@@ -162,39 +162,99 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [purchaseInvoices]);
 
-  const filteredInvoices = purchaseInvoices.filter((inv) => {
-    const q = searchQuery.toLowerCase();
-    const creatorName = (inv.createdByName || 'مدیر سیستم').toLowerCase();
-    const creatorRole = (inv.createdByRole || '').toLowerCase();
-    const matchesSearch =
-      inv.invoiceNumber.toLowerCase().includes(q) ||
-      inv.supplierName.toLowerCase().includes(q) ||
-      creatorName.includes(q) ||
-      creatorRole.includes(q) ||
-      (inv.notes && inv.notes.toLowerCase().includes(q)) ||
-      inv.items.some((i) => i.productName.toLowerCase().includes(q));
+  const filteredInvoices = useMemo(() => {
+    const normalizeJalaliDateKey = (dateStr?: string): string => {
+      const clean = toEnglishDigits(dateStr || '').trim();
+      const parts = clean.split(/[/-]/);
+      if (parts.length === 3) {
+        const y = parts[0].padStart(4, '0');
+        const m = parts[1].padStart(2, '0');
+        const d = parts[2].padStart(2, '0');
+        return `${y}/${m}/${d}`;
+      }
+      return clean;
+    };
 
-    let matchesStatus = true;
-    if (statusFilter === 'pending_receipt') {
-      matchesStatus = inv.status === 'pending_receipt';
-    } else if (statusFilter === 'completed') {
-      matchesStatus = inv.status === 'completed';
-    } else if (statusFilter === 'has_discrepancy') {
-      matchesStatus = inv.status === 'has_discrepancy';
-    } else if (statusFilter === 'unpaid') {
-      matchesStatus = inv.paymentStatus === 'unpaid' || inv.paymentStatus === 'partial';
-    } else if (statusFilter === 'services') {
-      matchesStatus = hasServicePurchaseItems(inv, products);
-    }
+    const getInvoiceTimestamp = (inv: PurchaseInvoice): number => {
+      if (inv.createdAt) {
+        const parsed = Date.parse(toEnglishDigits(inv.createdAt));
+        if (!Number.isNaN(parsed)) return parsed;
+      }
+      const idMatch = (inv.id || '').match(/(\d{10,})/);
+      if (idMatch) {
+        return Number(idMatch[1]) || 0;
+      }
+      return 0;
+    };
 
-    let matchesCreator = true;
-    if (creatorFilter !== 'all') {
-      const invCreatorKey = inv.createdById || inv.createdByName || 'system';
-      matchesCreator = invCreatorKey === creatorFilter || inv.createdByName === creatorFilter;
-    }
+    const originalIndexMap = new Map<string, number>();
+    purchaseInvoices.forEach((inv, idx) => {
+      originalIndexMap.set(inv.id, idx);
+    });
 
-    return matchesSearch && matchesStatus && matchesCreator;
-  });
+    return purchaseInvoices
+      .filter((inv) => {
+        const q = searchQuery.toLowerCase();
+        const creatorName = (inv.createdByName || 'مدیر سیستم').toLowerCase();
+        const creatorRole = (inv.createdByRole || '').toLowerCase();
+        const matchesSearch =
+          inv.invoiceNumber.toLowerCase().includes(q) ||
+          inv.supplierName.toLowerCase().includes(q) ||
+          creatorName.includes(q) ||
+          creatorRole.includes(q) ||
+          (inv.notes && inv.notes.toLowerCase().includes(q)) ||
+          inv.items.some((i) => i.productName.toLowerCase().includes(q));
+
+        let matchesStatus = true;
+        if (statusFilter === 'pending_receipt') {
+          matchesStatus = inv.status === 'pending_receipt';
+        } else if (statusFilter === 'completed') {
+          matchesStatus = inv.status === 'completed';
+        } else if (statusFilter === 'has_discrepancy') {
+          matchesStatus = inv.status === 'has_discrepancy';
+        } else if (statusFilter === 'unpaid') {
+          matchesStatus = inv.paymentStatus === 'unpaid' || inv.paymentStatus === 'partial';
+        } else if (statusFilter === 'services') {
+          matchesStatus = hasServicePurchaseItems(inv, products);
+        }
+
+        let matchesCreator = true;
+        if (creatorFilter !== 'all') {
+          const invCreatorKey = inv.createdById || inv.createdByName || 'system';
+          matchesCreator = invCreatorKey === creatorFilter || inv.createdByName === creatorFilter;
+        }
+
+        return matchesSearch && matchesStatus && matchesCreator;
+      })
+      .sort((a, b) => {
+        const dateA = normalizeJalaliDateKey(a.date);
+        const dateB = normalizeJalaliDateKey(b.date);
+        if (dateA !== dateB) {
+          return dateB.localeCompare(dateA);
+        }
+
+        const timeA = getInvoiceTimestamp(a);
+        const timeB = getInvoiceTimestamp(b);
+        if (timeA !== timeB) {
+          return timeB - timeA;
+        }
+
+        const createdStrA = toEnglishDigits(a.createdAt || '');
+        const createdStrB = toEnglishDigits(b.createdAt || '');
+        if (createdStrA !== createdStrB) {
+          return createdStrB.localeCompare(createdStrA);
+        }
+
+        const numCmp = toEnglishDigits(b.invoiceNumber || '').localeCompare(
+          toEnglishDigits(a.invoiceNumber || ''),
+          undefined,
+          { numeric: true }
+        );
+        if (numCmp !== 0) return numCmp;
+
+        return (originalIndexMap.get(a.id) ?? 0) - (originalIndexMap.get(b.id) ?? 0);
+      });
+  }, [purchaseInvoices, products, searchQuery, statusFilter, creatorFilter]);
 
   const getInvoiceRemainingDebt = (inv: PurchaseInvoice): number => {
     if (inv.paymentStatus === 'paid') return 0;
