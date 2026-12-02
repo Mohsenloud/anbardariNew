@@ -675,6 +675,10 @@ export function formatInvoiceTextReport(invoice: Invoice, settings?: StoreSettin
       : '',
     ...(itemsLines.length > 0 ? itemsLines : [`▫️ تعداد اقلام: ${toPersianDigits(invoice.items?.length || 0)} قلم کالا`]),
     `▫️ مبلغ کل فاکتور: <b>${toPersianDigits(formatPrice(invoice.finalTotal))} ${currency}</b>`,
+    (invoice.paidAmount || 0) > 0 && invoice.paymentStatus !== 'unpaid'
+      ? `▫️ مبلغ پرداخت‌شده: <b>${toPersianDigits(formatPrice(invoice.paymentStatus === 'paid' ? invoice.finalTotal : (invoice.paidAmount || 0)))} ${currency}</b>`
+      : '',
+    `▫️ مبلغ مانده قابل پرداخت: <b>${toPersianDigits(formatPrice(invoice.paymentStatus === 'paid' ? 0 : Math.max(0, invoice.finalTotal - (invoice.paidAmount || 0))))} ${currency}</b>`,
     `▫️ وضعیت پرداخت: ${invoice.paymentStatus === 'paid' ? '✅ تسویه کامل شده' : invoice.paymentStatus === 'partial' ? '⚠️ بیعانه / بخشی' : '⏳ نسیه / حساب دفتری'}`,
     invoice.notes ? `▫️ توضیحات: <i>«${escapeTelegramHtml(invoice.notes)}»</i>` : '',
     store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
@@ -683,23 +687,38 @@ export function formatInvoiceTextReport(invoice: Invoice, settings?: StoreSettin
 }
 
 /**
- * گزارش متنی فاکتور خرید کالا همراه با لیست اقلام
+ * گزارش متنی فاکتور خرید کالا یا خرید خدمات و هزینه همراه با لیست اقلام
  */
 export function formatPurchaseInvoiceTextReport(purchaseInvoice: PurchaseInvoice, settings?: StoreSettings): string {
   const store = settings?.storeName || 'سامانه حسابداری و بازرگانی';
   const currency = settings?.currency || 'تومان';
+  const isServiceOnly = Boolean(
+    purchaseInvoice.isServiceOnly ||
+      (purchaseInvoice.items &&
+        purchaseInvoice.items.length > 0 &&
+        purchaseInvoice.items.every((it) => it.isService || it.itemType === 'service'))
+  );
   const paymentLabel = purchaseInvoice.paymentStatus === 'paid'
     ? '✅ تسویه نقدی کامل'
     : purchaseInvoice.paymentStatus === 'partial'
       ? '⚠️ پرداخت بخشی / بیعانه'
       : '⏳ حساب دفتری / نسیه';
+  const paidAmt =
+    purchaseInvoice.paymentStatus === 'paid'
+      ? purchaseInvoice.finalTotal
+      : purchaseInvoice.paymentStatus === 'unpaid'
+      ? 0
+      : Math.min(purchaseInvoice.finalTotal, Math.max(0, purchaseInvoice.paidAmount || 0));
+  const remainingAmt = Math.max(0, purchaseInvoice.finalTotal - paidAmt);
 
   const itemsLines: string[] = [];
   if (purchaseInvoice.items && purchaseInvoice.items.length > 0) {
-    itemsLines.push(`📦 <b>اقلام فاکتور خرید (${toPersianDigits(purchaseInvoice.items.length)} قلم):</b>`);
+    itemsLines.push(
+      `${isServiceOnly ? '🛠' : '📦'} <b>${isServiceOnly ? 'شرح خدمات و هزینه‌ها' : 'اقلام فاکتور خرید'} (${toPersianDigits(purchaseInvoice.items.length)} ردیف):</b>`
+    );
     purchaseInvoice.items.forEach((item, index) => {
       const num = toPersianDigits(index + 1);
-      const name = item.productName || 'کالا';
+      const name = item.productName || (item.isService ? 'خدمت / هزینه' : 'کالا');
       const qty = toPersianDigits(item.quantity);
       const unit = item.unit ? ` ${item.unit}` : '';
       const unitPrice = toPersianDigits(formatPrice(item.buyPrice || 0));
@@ -715,18 +734,28 @@ export function formatPurchaseInvoiceTextReport(purchaseInvoice: PurchaseInvoice
   );
 
   const lines = [
-    `🛒 <b>گزارش ثبت فاکتور خرید کالا</b>`,
+    isServiceOnly
+      ? `🛠 <b>گزارش ثبت فاکتور خرید خدمات و هزینه</b>`
+      : `🛒 <b>گزارش ثبت فاکتور خرید کالا</b>`,
     `▫️ شماره فاکتور: <code>${toPersianDigits(purchaseInvoice.invoiceNumber)}</code>`,
-    `▫️ تامین‌کننده: <b>${escapeTelegramHtml(purchaseInvoice.supplierName)}</b>`,
+    `▫️ ${isServiceOnly ? 'مجری خدمات / طرف حساب' : 'تامین‌کننده'}: <b>${escapeTelegramHtml(purchaseInvoice.supplierName)}</b>`,
     purchaseInvoice.supplierPhone ? `▫️ تلفن: <code>${toPersianDigits(purchaseInvoice.supplierPhone)}</code>` : '',
     `▫️ تاریخ صدور: ${toPersianDigits(purchaseInvoice.date)}`,
     registrarName
       ? `▫️ ثبت‌کننده: <b>${escapeTelegramHtml(registrarName)}</b>${purchaseInvoice.createdByRole ? ` (${escapeTelegramHtml(purchaseInvoice.createdByRole)})` : ''}`
       : '',
-    ...(itemsLines.length > 0 ? itemsLines : [`▫️ تعداد اقلام: ${toPersianDigits(purchaseInvoice.items?.length || 0)} قلم کالا`]),
-    `▫️ مبلغ نهایی: <b>${toPersianDigits(formatPrice(purchaseInvoice.finalTotal))} ${currency}</b>`,
+    ...(itemsLines.length > 0 ? itemsLines : [`▫️ تعداد اقلام: ${toPersianDigits(purchaseInvoice.items?.length || 0)} ردیف`]),
+    `▫️ مبلغ کل فاکتور: <b>${toPersianDigits(formatPrice(purchaseInvoice.finalTotal))} ${currency}</b>`,
+    paidAmt > 0
+      ? `▫️ مبلغ پرداخت‌شده: <b>${toPersianDigits(formatPrice(paidAmt))} ${currency}</b>`
+      : '',
+    `▫️ مبلغ مانده قابل پرداخت: <b>${toPersianDigits(formatPrice(remainingAmt))} ${currency}</b>`,
     `▫️ وضعیت پرداخت: ${paymentLabel}`,
-    purchaseInvoice.inboundReceiptId ? `▫️ وضعیت انبار: 📦 حواله ورود به انبار صادر شد` : '',
+    !isServiceOnly && purchaseInvoice.inboundReceiptId
+      ? `▫️ وضعیت انبار: 📦 حواله ورود به انبار صادر شد`
+      : isServiceOnly
+      ? `▫️ نوع سند: 🧾 هزینه و خدمات (بی‌نیاز از انبار)`
+      : '',
     purchaseInvoice.notes ? `▫️ توضیحات: <i>«${escapeTelegramHtml(purchaseInvoice.notes)}»</i>` : '',
     store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);

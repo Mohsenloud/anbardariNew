@@ -1278,6 +1278,9 @@ export const StorageService = {
         if (res.ok && json && json.success) {
           if (typeof json.revision === 'number') this._lastServerRevision = json.revision;
           if (json.checksum) this._lastServerChecksum = json.checksum;
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('sepehr-server-sync-success'));
+          }
           return true;
         }
         if (typeof window !== 'undefined' && (res.status === 400 || res.status === 403) && json?.message) {
@@ -1321,6 +1324,9 @@ export const StorageService = {
       if (!res.ok) return false;
       const json = await res.json();
       if (json && json.success && json.data) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('sepehr-server-sync-success'));
+        }
         const d = json.data;
         const serverRevision = typeof d.revision === 'number' ? d.revision : 0;
         const serverChecksum = d.checksum || '';

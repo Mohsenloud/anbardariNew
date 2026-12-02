@@ -98,7 +98,7 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
     if (!canSettlePurchase) return;
     setSettlingInvoice(inv);
     setSettleStatus(inv.paymentStatus === 'unpaid' ? 'paid' : inv.paymentStatus);
-    setSettleMethod(inv.paymentMethod || 'transfer');
+    setSettleMethod(inv.paymentMethod && inv.paymentMethod !== 'credit' ? inv.paymentMethod : 'transfer');
     setSettlePaidAmount(inv.paymentStatus === 'unpaid' ? inv.finalTotal : inv.paidAmount || inv.finalTotal);
     setSettleTrackingDesc(inv.transferDescription || '');
     setSettleChequeNumber(inv.chequeNumber || '');
@@ -114,15 +114,29 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
         : settleStatus === 'unpaid'
         ? 0
         : Math.min(settlingInvoice.finalTotal, Math.max(0, settlePaidAmount));
+    const effectiveStatus: PaymentStatus =
+      settleStatus === 'partial'
+        ? finalPaid >= settlingInvoice.finalTotal && settlingInvoice.finalTotal > 0
+          ? 'paid'
+          : finalPaid <= 0
+          ? 'unpaid'
+          : 'partial'
+        : settleStatus;
+    const effectiveMethod: PaymentMethod =
+      effectiveStatus === 'unpaid'
+        ? 'credit'
+        : settleMethod === 'credit'
+        ? 'transfer'
+        : settleMethod;
     const updatedInvoice: PurchaseInvoice = {
       ...settlingInvoice,
-      paymentStatus: settleStatus,
-      paymentMethod: settleMethod,
+      paymentStatus: effectiveStatus,
+      paymentMethod: effectiveMethod,
       paidAmount: finalPaid,
-      transferDescription: settleTrackingDesc.trim() || undefined,
-      chequeNumber: settleMethod === 'cheque' ? settleChequeNumber.trim() || undefined : settlingInvoice.chequeNumber,
-      chequeDueDate: settleMethod === 'cheque' ? settleChequeDueDate.trim() || undefined : settlingInvoice.chequeDueDate,
-      updatedAt: getCurrentJalaliDate(),
+      transferDescription: effectiveStatus !== 'unpaid' ? settleTrackingDesc.trim() || undefined : undefined,
+      chequeNumber: effectiveStatus !== 'unpaid' && effectiveMethod === 'cheque' ? settleChequeNumber.trim() || undefined : settlingInvoice.chequeNumber,
+      chequeDueDate: effectiveStatus !== 'unpaid' && effectiveMethod === 'cheque' ? settleChequeDueDate.trim() || undefined : settlingInvoice.chequeDueDate,
+      updatedAt: new Date().toISOString(),
     };
     const existingReceipt = settlingInvoice.inboundReceiptId
       ? StorageService.getInboundReceipts().find((r) => r.id === settlingInvoice.inboundReceiptId) || null

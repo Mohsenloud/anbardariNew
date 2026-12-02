@@ -3271,6 +3271,7 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
         callerIsAdmin ||
         Boolean(authUser?.permissions?.canManageCustomers) ||
         Boolean(authUser?.permissions?.canCreateInvoice) ||
+        Boolean(authUser?.permissions?.canCreatePurchaseInvoice) ||
         Boolean(authUser?.permissions?.canSettleInvoices);
       const canWritePurchases =
         callerIsAdmin ||

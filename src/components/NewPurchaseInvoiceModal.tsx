@@ -410,11 +410,15 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
     }
   };
 
-  // Calculations
-  const subtotal = items.reduce((sum, item) => sum + item.total, 0);
-  const itemsDiscountSum = items.reduce((sum, item) => sum + (item.discount || 0), 0);
+  // Calculations: subtotal is gross sum (quantity * buyPrice), and totalDiscount includes row discounts + overallDiscount
+  const subtotal = items.reduce(
+    (sum, item) => sum + Math.max(0, (Number(item.quantity) || 0) * (Number(item.buyPrice) || 0)),
+    0
+  );
+  const netItemsTotal = items.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+  const itemsDiscountSum = items.reduce((sum, item) => sum + (Number(item.discount) || 0), 0);
   const totalDiscount = overallDiscount + itemsDiscountSum;
-  const taxableAmount = Math.max(0, subtotal - overallDiscount);
+  const taxableAmount = Math.max(0, netItemsTotal - overallDiscount);
   const taxAmount = Math.round((taxableAmount * taxRate) / 100);
   const finalTotal = Math.max(0, taxableAmount + taxAmount + (shippingCost || 0));
 
@@ -838,6 +842,10 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
           setValidationError(`تعداد کالای ردیف ${toPersianDigits(idx + 1)} باید بیشتر از صفر باشد.`);
           return;
         }
+        if ((it.buyPrice || 0) < 0) {
+          setValidationError(`فی خرید کالای ردیف ${toPersianDigits(idx + 1)} نمی‌تواند منفی باشد.`);
+          return;
+        }
       }
     }
 
@@ -897,6 +905,30 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
         }
       }
 
+      const updatedReceiptItems = existingReceipt
+        ? physicalItems.map((item, idx) => {
+            const existingItem = existingReceipt?.items.find((ri) => ri.productId === item.productId);
+            const received = existingItem
+              ? existingReceipt.status === 'confirmed' && existingItem.receivedQuantity === existingItem.expectedQuantity
+                ? item.quantity
+                : existingItem.receivedQuantity
+              : 0;
+            return {
+              id: existingItem?.id || `rec-item-${Date.now()}-${idx}`,
+              productId: item.productId,
+              productName: item.productName,
+              productCode: item.productCode,
+              unit: item.unit,
+              expectedQuantity: item.quantity,
+              receivedQuantity: received,
+              discrepancy: received - item.quantity,
+              buyPrice: item.buyPrice,
+            };
+          })
+        : [];
+      const totalExpectedQty = physicalItems.reduce((sum, i) => sum + i.quantity, 0);
+      const totalReceivedQty = updatedReceiptItems.reduce((sum, i) => sum + i.receivedQuantity, 0);
+
       inboundReceipt = existingReceipt
         ? {
             ...existingReceipt,
@@ -906,25 +938,19 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
             createdById: existingReceipt.createdById || activeUser?.id,
             createdByName: existingReceipt.createdByName || activeUserName,
             createdByRole: existingReceipt.createdByRole || activeUserRole,
-            items: physicalItems.map((item, idx) => {
-              const existingItem = existingReceipt?.items.find((ri) => ri.productId === item.productId);
-              const received = existingItem ? existingItem.receivedQuantity : 0;
-              return {
-                id: existingItem?.id || `rec-item-${Date.now()}-${idx}`,
-                productId: item.productId,
-                productName: item.productName,
-                productCode: item.productCode,
-                unit: item.unit,
-                expectedQuantity: item.quantity,
-                receivedQuantity: received,
-                discrepancy: received - item.quantity,
-                buyPrice: item.buyPrice,
-              };
-            }),
-            totalExpectedQuantity: physicalItems.reduce((sum, i) => sum + i.quantity, 0),
-            totalDiscrepancy: existingReceipt.items
-              ? existingReceipt.totalReceivedQuantity - physicalItems.reduce((sum, i) => sum + i.quantity, 0)
-              : -physicalItems.reduce((sum, i) => sum + i.quantity, 0),
+            items: updatedReceiptItems,
+            totalExpectedQuantity: totalExpectedQty,
+            totalReceivedQuantity: totalReceivedQty,
+            totalDiscrepancy:
+              existingReceipt.status === 'pending_verification'
+                ? -totalExpectedQty
+                : totalReceivedQty - totalExpectedQty,
+            status:
+              existingReceipt.status === 'pending_verification'
+                ? 'pending_verification'
+                : totalReceivedQty - totalExpectedQty !== 0
+                ? 'has_discrepancy'
+                : 'confirmed',
             notes: notes.trim() || existingReceipt.notes || `رسید ورود انبار متناظر با فاکتور خرید ${invoiceNumber.trim()}`,
             updatedAt: new Date().toISOString(),
           }
@@ -950,9 +976,9 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
               discrepancy: -item.quantity,
               buyPrice: item.buyPrice,
             })),
-            totalExpectedQuantity: physicalItems.reduce((sum, i) => sum + i.quantity, 0),
+            totalExpectedQuantity: totalExpectedQty,
             totalReceivedQuantity: 0,
-            totalDiscrepancy: -physicalItems.reduce((sum, i) => sum + i.quantity, 0),
+            totalDiscrepancy: -totalExpectedQty,
             notes: notes.trim() || `رسید ورود انبار متناظر با فاکتور خرید ${invoiceNumber.trim()}`,
             createdAt: new Date().toISOString(),
           };
@@ -965,7 +991,29 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
         ? 0
         : Math.min(finalTotal, Math.max(0, paidAmount));
     const effectivePaymentStatus: PaymentStatus =
-      paymentStatus === 'partial' && effectivePaidAmount === finalTotal ? 'paid' : paymentStatus;
+      paymentStatus === 'partial'
+        ? effectivePaidAmount >= finalTotal && finalTotal > 0
+          ? 'paid'
+          : effectivePaidAmount <= 0
+          ? 'unpaid'
+          : 'partial'
+        : paymentStatus;
+    const effectivePaymentMethod: PaymentMethod =
+      effectivePaymentStatus === 'unpaid'
+        ? 'credit'
+        : paymentMethod === 'credit'
+        ? 'cash'
+        : paymentMethod;
+
+    const resolvedPurchaseStatus = isServiceOnlyInvoice
+      ? 'completed'
+      : inboundReceipt
+      ? inboundReceipt.status === 'confirmed'
+        ? 'completed'
+        : inboundReceipt.status === 'has_discrepancy'
+        ? 'has_discrepancy'
+        : 'pending_receipt'
+      : editingInvoice?.status || 'pending_receipt';
 
     const purchaseInvoice: PurchaseInvoice = {
       id: purchaseId,
@@ -984,14 +1032,14 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
       shippingCost: shippingCost || undefined,
       finalTotal,
       paymentStatus: effectivePaymentStatus,
-      paymentMethod: effectivePaymentStatus === 'unpaid' ? 'credit' : paymentMethod,
+      paymentMethod: effectivePaymentMethod,
       paidAmount: effectivePaidAmount,
-      chequeNumber: effectivePaymentStatus !== 'unpaid' && paymentMethod === 'cheque' ? chequeNumber.trim() || undefined : undefined,
-      chequeDueDate: effectivePaymentStatus !== 'unpaid' && paymentMethod === 'cheque' ? chequeDueDate.trim() || undefined : undefined,
-      chequeName: effectivePaymentStatus !== 'unpaid' && paymentMethod === 'cheque' ? chequeName.trim() || undefined : undefined,
-      transferDescription: effectivePaymentStatus !== 'unpaid' && paymentMethod !== 'cheque' ? transferDescription.trim() || undefined : undefined,
+      chequeNumber: effectivePaymentStatus !== 'unpaid' && effectivePaymentMethod === 'cheque' ? chequeNumber.trim() || undefined : undefined,
+      chequeDueDate: effectivePaymentStatus !== 'unpaid' && effectivePaymentMethod === 'cheque' ? chequeDueDate.trim() || undefined : undefined,
+      chequeName: effectivePaymentStatus !== 'unpaid' && effectivePaymentMethod === 'cheque' ? chequeName.trim() || undefined : undefined,
+      transferDescription: effectivePaymentStatus !== 'unpaid' && effectivePaymentMethod !== 'cheque' ? transferDescription.trim() || undefined : undefined,
       notes: notes.trim() || undefined,
-      status: isServiceOnlyInvoice ? 'completed' : editingInvoice?.status || 'pending_receipt',
+      status: resolvedPurchaseStatus,
       inboundReceiptId: isServiceOnlyInvoice ? undefined : receiptId,
       isServiceOnly: isServiceOnlyInvoice,
       createdById: isEditing ? (editingInvoice?.createdById || activeUser?.id) : activeUser?.id,

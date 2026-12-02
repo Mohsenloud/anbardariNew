@@ -23,7 +23,13 @@ import {
   LogIn,
   LogOut,
   ShoppingCart,
-  AlertTriangle
+  AlertTriangle,
+  Wifi,
+  WifiOff,
+  Database,
+  RefreshCw,
+  CheckCircle2,
+  XCircle
 } from 'lucide-react';
 import { toPersianDigits } from '../utils/jalali';
 
@@ -65,20 +71,153 @@ export const Header: React.FC<HeaderProps> = ({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
-  // Close user menu on click outside or escape key
+  // Live Internet & Database Connection Status State
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [dbState, setDbState] = useState<{
+    status: 'checking' | 'connected' | 'disconnected';
+    engineLabel: string;
+    pgConfigured: boolean;
+    pgConnected: boolean;
+    pgDatabase: string;
+    localExists: boolean;
+    latencyMs: number | null;
+    lastCheckedTime: string;
+  }>({
+    status: 'checking',
+    engineLabel: 'در حال بررسی...',
+    pgConfigured: false,
+    pgConnected: false,
+    pgDatabase: 'mana_db',
+    localExists: true,
+    latencyMs: null,
+    lastCheckedTime: getCurrentJalaliTime(),
+  });
+  const [isStatusMenuOpen, setIsStatusMenuOpen] = useState(false);
+  const [isCheckingStatus, setIsCheckingStatus] = useState(false);
+  const statusMenuRef = useRef<HTMLDivElement>(null);
+
+  const checkSystemConnection = async (isManual = false) => {
+    const browserOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    setIsOnline(browserOnline);
+    if (isManual) setIsCheckingStatus(true);
+
+    const start = Date.now();
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(`/api/health?_t=${Date.now()}`, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      const latency = Date.now() - start;
+
+      if (!res.ok) {
+        setDbState((prev) => ({
+          ...prev,
+          status: 'disconnected',
+          engineLabel: 'عدم پاسخ سرور',
+          latencyMs: null,
+          lastCheckedTime: getCurrentJalaliTime(),
+        }));
+        return;
+      }
+
+      const data = await res.json();
+      setIsOnline(true);
+
+      const pgConfigured = Boolean(data?.postgres?.configured);
+      const pgConnected = Boolean(data?.postgres?.connected);
+      const pgDatabase = data?.postgres?.database || 'mana_db';
+      const localExists = Boolean(data?.database?.exists !== false);
+
+      // Healthy if PostgreSQL is connected OR (when PG isn't configured or running in local storage mode) the server database file is active
+      const isDbHealthy = Boolean(data?.ok && (pgConnected || localExists));
+      const engineLabel = pgConnected
+        ? `PostgreSQL (${pgDatabase})`
+        : localExists
+        ? 'دیتابیس سرور (فعال)'
+        : 'قطع ارتباط با دیتابیس';
+
+      setDbState({
+        status: isDbHealthy ? 'connected' : 'disconnected',
+        engineLabel,
+        pgConfigured,
+        pgConnected,
+        pgDatabase,
+        localExists,
+        latencyMs: latency,
+        lastCheckedTime: getCurrentJalaliTime(),
+      });
+    } catch {
+      setDbState((prev) => ({
+        ...prev,
+        status: 'disconnected',
+        engineLabel: 'قطع ارتباط با سرور',
+        latencyMs: null,
+        lastCheckedTime: getCurrentJalaliTime(),
+      }));
+    } finally {
+      if (isManual) setIsCheckingStatus(false);
+    }
+  };
+
+  useEffect(() => {
+    checkSystemConnection();
+    const intervalId = setInterval(() => {
+      checkSystemConnection();
+    }, 10000);
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      checkSystemConnection();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    const handleSyncSuccess = () => {
+      setIsOnline(true);
+      setDbState((prev) =>
+        prev.status === 'connected'
+          ? { ...prev, lastCheckedTime: getCurrentJalaliTime() }
+          : prev
+      );
+      checkSystemConnection();
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('sepehr-server-sync-success', handleSyncSuccess);
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('sepehr-server-sync-success', handleSyncSuccess);
+    };
+  }, []);
+
+  // Close user menu or status menu on click outside or escape key
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
         setIsUserMenuOpen(false);
       }
+      if (statusMenuRef.current && !statusMenuRef.current.contains(event.target as Node)) {
+        setIsStatusMenuOpen(false);
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setIsUserMenuOpen(false);
+        setIsStatusMenuOpen(false);
       }
     };
 
-    if (isUserMenuOpen) {
+    if (isUserMenuOpen || isStatusMenuOpen) {
       document.addEventListener('mousedown', handleClickOutside);
       document.addEventListener('keydown', handleKeyDown);
     }
@@ -86,7 +225,7 @@ export const Header: React.FC<HeaderProps> = ({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isUserMenuOpen]);
+  }, [isUserMenuOpen, isStatusMenuOpen]);
 
   return (
     <header className={`no-print bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs ${activeTab === 'new-invoice' ? 'hidden lg:block' : ''}`}>
@@ -133,8 +272,215 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Left Action Area: Low Stock Alert, Clock & User Switcher */}
-          <div className="flex items-center gap-2 sm:gap-3">
+          {/* Left Action Area: Connection Status, Low Stock Alert, Clock & User Switcher */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
+            {/* Internet & Database Connection Status Indicator */}
+            <div className="relative" ref={statusMenuRef}>
+              <button
+                type="button"
+                id="header-connection-status-btn"
+                onClick={() => setIsStatusMenuOpen((p) => !p)}
+                title={`اینترنت: ${isOnline ? 'متصل' : 'قطع'} | دیتابیس: ${
+                  dbState.status === 'connected'
+                    ? `متصل (${dbState.engineLabel})`
+                    : dbState.status === 'checking'
+                    ? 'در حال بررسی...'
+                    : 'قطع ارتباط'
+                }`}
+                className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer shrink-0 shadow-2xs ${
+                  !isOnline || dbState.status === 'disconnected'
+                    ? 'bg-rose-50 hover:bg-rose-100/80 border-rose-300 text-rose-800'
+                    : dbState.status === 'checking'
+                    ? 'bg-amber-50 hover:bg-amber-100/80 border-amber-200 text-amber-800'
+                    : 'bg-emerald-50/80 hover:bg-emerald-100/70 border-emerald-200/90 text-emerald-900'
+                }`}
+              >
+                {/* Internet Sub-Badge */}
+                <span className="flex items-center gap-1">
+                  {isOnline ? (
+                    <Wifi className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <WifiOff className="w-3.5 h-3.5 text-rose-600 animate-pulse shrink-0" />
+                  )}
+                  <span className="hidden md:inline text-[10.5px]">
+                    {isOnline ? 'اینترنت' : 'آفلاین'}
+                  </span>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isOnline ? 'bg-emerald-500' : 'bg-rose-500 animate-ping'
+                    }`}
+                  />
+                </span>
+
+                <span className="text-slate-300 font-normal">|</span>
+
+                {/* Database Sub-Badge */}
+                <span className="flex items-center gap-1">
+                  <Database
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      dbState.status === 'connected'
+                        ? 'text-emerald-600'
+                        : dbState.status === 'checking'
+                        ? 'text-amber-600 animate-pulse'
+                        : 'text-rose-600 animate-pulse'
+                    }`}
+                  />
+                  <span className="hidden sm:inline text-[10.5px]">
+                    {dbState.status === 'connected'
+                      ? 'دیتابیس'
+                      : dbState.status === 'checking'
+                      ? 'بررسی...'
+                      : 'خطای دیتابیس'}
+                  </span>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      dbState.status === 'connected'
+                        ? 'bg-emerald-500'
+                        : dbState.status === 'checking'
+                        ? 'bg-amber-500 animate-pulse'
+                        : 'bg-rose-500 animate-ping'
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {/* Detailed Connection Popover */}
+              {isStatusMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 bg-slate-900/30 backdrop-blur-2xs z-40 sm:hidden"
+                    onClick={() => setIsStatusMenuOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    className="fixed inset-x-3 top-[68px] sm:absolute sm:top-full sm:mt-2 sm:left-0 sm:right-auto sm:inset-x-auto w-auto max-w-sm sm:max-w-none sm:w-80 mx-auto sm:mx-0 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3.5 z-50 text-right space-y-2.5 animate-in fade-in slide-in-from-top-2 duration-150"
+                  >
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                      <div className="flex items-center gap-1.5 font-extrabold text-xs text-slate-800">
+                        <Database className="w-4 h-4 text-emerald-600" />
+                        <span>وضعیت اتصال شبکه و دیتابیس</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => checkSystemConnection(true)}
+                        disabled={isCheckingStatus}
+                        className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        title="بررسی مجدد اتصال"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isCheckingStatus ? 'animate-spin text-emerald-600' : ''}`} />
+                        <span>بررسی مجدد</span>
+                      </button>
+                    </div>
+
+                    {/* Row 1: Internet Status */}
+                    <div
+                      className={`p-2.5 rounded-xl border flex items-center justify-between ${
+                        isOnline
+                          ? 'bg-emerald-50/60 border-emerald-200/80 text-emerald-950'
+                          : 'bg-rose-50 border-rose-200 text-rose-950'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        {isOnline ? (
+                          <Wifi className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <WifiOff className="w-4 h-4 text-rose-600 shrink-0" />
+                        )}
+                        <div>
+                          <div className="text-xs font-bold">اتصال اینترنت و شبکه</div>
+                          <div className="text-[10px] opacity-80">
+                            {isOnline ? 'مرورگر به شبکه متصل است' : 'ارتباط اینترنت دستگاه قطع است'}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                          isOnline ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                        }`}
+                      >
+                        {isOnline ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>متصل</span>
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="w-3 h-3" />
+                            <span>قطع</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+
+                    {/* Row 2: Database Status */}
+                    <div
+                      className={`p-2.5 rounded-xl border flex items-center justify-between ${
+                        dbState.status === 'connected'
+                          ? 'bg-emerald-50/60 border-emerald-200/80 text-emerald-950'
+                          : dbState.status === 'checking'
+                          ? 'bg-amber-50 border-amber-200 text-amber-950'
+                          : 'bg-rose-50 border-rose-200 text-rose-950'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Database
+                          className={`w-4 h-4 shrink-0 ${
+                            dbState.status === 'connected'
+                              ? 'text-emerald-600'
+                              : dbState.status === 'checking'
+                              ? 'text-amber-600'
+                              : 'text-rose-600'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold">اتصال به دیتابیس سرور</div>
+                          <div className="text-[10px] opacity-80 truncate" dir="ltr">
+                            {dbState.engineLabel}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
+                          dbState.status === 'connected'
+                            ? 'bg-emerald-600 text-white'
+                            : dbState.status === 'checking'
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-rose-600 text-white'
+                        }`}
+                      >
+                        {dbState.status === 'connected' ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>متصل</span>
+                          </>
+                        ) : dbState.status === 'checking' ? (
+                          <span>بررسی...</span>
+                        ) : (
+                          <>
+                            <XCircle className="w-3 h-3" />
+                            <span>قطع</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+
+                    {/* Diagnostics Footer */}
+                    <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500">
+                      <span>
+                        پینگ سرور:{' '}
+                        <strong className="text-slate-700 font-mono">
+                          {dbState.latencyMs !== null ? `${toPersianDigits(dbState.latencyMs)} ms` : '—'}
+                        </strong>
+                      </span>
+                      <span>
+                        آخرین بررسی: <strong className="text-slate-700">{dbState.lastCheckedTime}</strong>
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
             {/* Low Stock Alert Indicator */}
             {safeSettings?.showLowStockAlerts !== false &&
               lowStockCount > 0 &&

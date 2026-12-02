@@ -1,9 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Product, ProductVariant, Customer, Invoice, InvoiceItem, StoreSettings, PaymentMethod, DEFAULT_PRINT_LAYOUT, AppUser } from '../types';
+import { Product, ProductVariant, Customer, Invoice, InvoiceItem, StoreSettings, PaymentMethod, PaymentStatus, DEFAULT_PRINT_LAYOUT, AppUser } from '../types';
 import { getCurrentJalaliDate, formatPrice, toPersianDigits, toEnglishDigits, formatNumber, formatThousands } from '../utils/jalali';
 import { confirmAction } from '../utils/confirmDialog';
 import { canUserViewBuyPrices } from '../utils/storage';
 import { isReadOnlyUser } from '../utils/permissions';
+import { isServiceItem } from '../utils/serviceHelper';
 import { NumericInput } from './NumericInput';
 import { 
   Plus, 
@@ -1033,7 +1034,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
     if (!asProforma && settings.autoDeductStock !== false) {
       const requestedMap = new Map<string, { productId: string; variantId?: string; quantity: number }>();
       items.forEach((item) => {
-        if (!item.productId) return;
+        if (!item.productId || isServiceItem(item, products)) return;
         const key = `${item.productId}::${item.variantId || ''}`;
         const prev = requestedMap.get(key);
         requestedMap.set(key, {
@@ -1046,7 +1047,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
       const oldQtyMap = new Map<string, number>();
       if (editingInvoice && !editingInvoice.isProforma) {
         editingInvoice.items.forEach((oldItem) => {
-          if (!oldItem.productId) return;
+          if (!oldItem.productId || isServiceItem(oldItem, products)) return;
           const key = `${oldItem.productId}::${oldItem.variantId || ''}`;
           oldQtyMap.set(key, (oldQtyMap.get(key) || 0) + (Number(oldItem.quantity) || 0));
         });
@@ -1121,6 +1122,27 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
     const hasCustomOfficialPhone =
       Boolean(trimmedOfficialPhone) && trimmedOfficialPhone !== defaultSellerPhoneSetting;
 
+    const effectivePaidAmount =
+      paymentStatus === 'paid'
+        ? finalTotal
+        : paymentStatus === 'unpaid'
+        ? 0
+        : Math.min(finalTotal, Math.max(0, Number(paidAmount) || 0));
+    const effectivePaymentStatus: PaymentStatus =
+      paymentStatus === 'partial'
+        ? effectivePaidAmount >= finalTotal && finalTotal > 0
+          ? 'paid'
+          : effectivePaidAmount <= 0
+          ? 'unpaid'
+          : 'partial'
+        : paymentStatus;
+    const effectivePaymentMethod: PaymentMethod =
+      effectivePaymentStatus === 'unpaid'
+        ? 'credit'
+        : paymentMethod === 'credit'
+        ? 'cash'
+        : paymentMethod;
+
     const newInvoice: Invoice = {
       id: editingInvoice ? editingInvoice.id : `inv-${Date.now()}`,
       invoiceNumber: finalInvNumber,
@@ -1140,14 +1162,14 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
       taxRate: taxEnabled ? safeTaxRate : 0,
       taxAmount,
       finalTotal,
-      paymentStatus,
-      paymentMethod,
-      paidAmount: paymentStatus === 'paid' ? finalTotal : paidAmount,
+      paymentStatus: effectivePaymentStatus,
+      paymentMethod: effectivePaymentMethod,
+      paidAmount: effectivePaidAmount,
       dueDate: settings.enableDueDate !== false ? (dueDate.trim() || undefined) : editingInvoice?.dueDate,
-      chequeNumber: paymentMethod === 'cheque' ? chequeNumber.trim() : undefined,
-      chequeDueDate: paymentMethod === 'cheque' ? chequeDueDate.trim() : undefined,
-      chequeName: paymentMethod === 'cheque' ? chequeName.trim() : undefined,
-      transferDescription: paymentMethod === 'transfer' ? transferDescription.trim() : undefined,
+      chequeNumber: effectivePaymentStatus !== 'unpaid' && effectivePaymentMethod === 'cheque' ? chequeNumber.trim() : undefined,
+      chequeDueDate: effectivePaymentStatus !== 'unpaid' && effectivePaymentMethod === 'cheque' ? chequeDueDate.trim() : undefined,
+      chequeName: effectivePaymentStatus !== 'unpaid' && effectivePaymentMethod === 'cheque' ? chequeName.trim() : undefined,
+      transferDescription: effectivePaymentStatus !== 'unpaid' && effectivePaymentMethod === 'transfer' ? transferDescription.trim() : undefined,
       notes: settings.enableInvoiceNotes !== false ? notes.trim() : (editingInvoice?.notes || ''),
       // ثبت اطلاعات فروشنده رسمی فقط در فاکتور رسمی (یا در صورت ویرایش اختصاصی) تا نام متصدی پیش‌فرض جایگزین کاربر ثبت‌کننده نشود
       sellerName: isOfficialType
@@ -5221,7 +5243,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                     type="button"
                     onClick={() => {
                       setPaymentMethod('credit');
-                      if (!editingInvoice && paymentStatus === 'paid') {
+                      if (paymentStatus === 'paid') {
                         setPaymentStatus('unpaid');
                         setPaidAmount(0);
                       }
@@ -5272,6 +5294,9 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                   onClick={() => {
                     setPaymentStatus('paid');
                     setPaidAmount(finalTotal);
+                    if (paymentMethod === 'credit') {
+                      setPaymentMethod('cash');
+                    }
                   }}
                   className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors ${
                     paymentStatus === 'paid'
@@ -5286,7 +5311,12 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                   type="button"
                   onClick={() => {
                     setPaymentStatus('partial');
-                    setPaidAmount(Math.round(finalTotal / 2));
+                    if (paidAmount <= 0 || paidAmount >= finalTotal) {
+                      setPaidAmount(Math.round(finalTotal / 2));
+                    }
+                    if (paymentMethod === 'credit') {
+                      setPaymentMethod('cash');
+                    }
                   }}
                   className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors ${
                     paymentStatus === 'partial'
@@ -5302,6 +5332,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                   onClick={() => {
                     setPaymentStatus('unpaid');
                     setPaidAmount(0);
+                    setPaymentMethod('credit');
                   }}
                   className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors ${
                     paymentStatus === 'unpaid'

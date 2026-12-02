@@ -67,7 +67,7 @@ import { InvoiceShareLinkModal } from './components/InvoiceShareLinkModal';
 import { MessagesCenter, ComposeRequestState } from './components/MessagesCenter';
 import { LoginMessagesModal } from './components/LoginMessagesModal';
 import { CheckCircle2, ShieldAlert } from 'lucide-react';
-import { isPureServiceInvoice, hasPhysicalGoods } from './utils/serviceHelper';
+import { isPureServiceInvoice, hasPhysicalGoods, isServiceItem } from './utils/serviceHelper';
 
 export default function App() {
   // Detection for Public Customer Web Invoice view (/v/:token or ?v=:token or #/v/:token)
@@ -394,6 +394,7 @@ export default function App() {
     // 2. If auto-deduct is enabled and NOT a proforma, decrement inventory stock and record movements
     if (settings.autoDeductStock !== false && !newInvoice.isProforma) {
       newInvoice.items.forEach((item) => {
+        if (!item.productId || isServiceItem(item, currentProducts)) return;
         const prodIndex = currentProducts.findIndex((p) => p.id === item.productId);
         if (prodIndex !== -1) {
           const prod = currentProducts[prodIndex];
@@ -556,108 +557,136 @@ export default function App() {
       let currentProducts = [...products];
       const newMovements: StockMovement[] = [];
 
-      if (!originalInvoice.isProforma && !updatedInvoice.isProforma) {
-        // Both are regular invoices: compute stock differences
-        const allProductIds = Array.from(
-          new Set([
-            ...originalInvoice.items.map((it) => it.productId),
-            ...updatedInvoice.items.map((it) => it.productId),
-          ])
-        ).filter(Boolean);
+      const applyItemStockDelta = (
+        productId: string,
+        variantId: string | undefined,
+        variantName: string | undefined,
+        qtySoldDelta: number,
+        reasonPrefix: string
+      ) => {
+        if (!productId || qtySoldDelta === 0) return;
+        const prodIndex = currentProducts.findIndex((p) => p.id === productId);
+        if (prodIndex === -1) return;
+        const prod = currentProducts[prodIndex];
+        const hasVariants = !!prod.hasVariants && Array.isArray(prod.variants) && prod.variants.length > 0;
+        let updatedVariants = hasVariants ? [...(prod.variants || [])] : undefined;
+        let variantLabel = '';
 
-        allProductIds.forEach((prodId) => {
-          const oldQty = originalInvoice.items
-            .filter((it) => it.productId === prodId)
-            .reduce((s, it) => s + it.quantity, 0);
-          const newQty = updatedInvoice.items
-            .filter((it) => it.productId === prodId)
-            .reduce((s, it) => s + it.quantity, 0);
-          const diff = newQty - oldQty; // positive: customer bought more (deduct); negative: bought less (return)
-
-          if (diff !== 0) {
-            const prodIndex = currentProducts.findIndex((p) => p.id === prodId);
-            if (prodIndex !== -1) {
-              const prod = currentProducts[prodIndex];
-              const rawStock = (Number(prod.stock) || 0) - diff;
-              const newStock = settings.allowNegativeStock ? rawStock : Math.max(0, rawStock);
-              currentProducts[prodIndex] = {
-                ...prod,
-                stock: newStock,
-                updatedAt: today,
-              };
-
-              newMovements.push({
-                id: `mov-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
-                productId: prod.id,
-                productName: prod.name,
-                type: diff > 0 ? 'sale' : 'return',
-                quantity: -diff,
-                remainingStock: newStock,
-                invoiceId: updatedInvoice.id,
-                invoiceNumber: updatedInvoice.invoiceNumber,
-                date: today,
-                note:
-                  diff > 0
-                    ? `کسر بابت ویرایش فاکتور ${updatedInvoice.invoiceNumber} (افزایش ${diff} ${prod.unit})`
-                    : `برگشت به انبار بابت ویرایش فاکتور ${updatedInvoice.invoiceNumber} (کاهش ${Math.abs(diff)} ${prod.unit})`,
-              });
+        if (hasVariants && updatedVariants && variantId) {
+          updatedVariants = updatedVariants.map((v) => {
+            if (v.id === variantId) {
+              variantLabel = ` (${v.name})`;
+              const rawVarStock = (Number(v.stock) || 0) - qtySoldDelta;
+              return { ...v, stock: settings.allowNegativeStock ? rawVarStock : Math.max(0, rawVarStock) };
             }
+            return v;
+          });
+        }
+
+        const rawProdStock = (Number(prod.stock) || 0) - qtySoldDelta;
+        const newStock =
+          hasVariants && updatedVariants && updatedVariants.length > 0
+            ? updatedVariants.reduce((s, v) => s + (Number(v.stock) || 0), 0)
+            : settings.allowNegativeStock
+            ? rawProdStock
+            : Math.max(0, rawProdStock);
+
+        currentProducts[prodIndex] = {
+          ...prod,
+          variants: hasVariants ? updatedVariants : undefined,
+          stock: newStock,
+          updatedAt: today,
+        };
+
+        newMovements.push({
+          id: `mov-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+          productId: prod.id,
+          productName: `${prod.name}${variantLabel}`,
+          type: qtySoldDelta > 0 ? 'sale' : 'return',
+          quantity: -qtySoldDelta,
+          remainingStock: newStock,
+          invoiceId: updatedInvoice.id,
+          invoiceNumber: updatedInvoice.invoiceNumber,
+          date: today,
+          note: `${reasonPrefix}${variantLabel ? ` [تنوع: ${variantName || variantLabel.replace(/[()]/g, '')}]` : ''}`,
+        });
+      };
+
+      if (!originalInvoice.isProforma && !updatedInvoice.isProforma) {
+        // Both are regular invoices: compute stock differences per (productId, variantId)
+        const keyMap = new Map<
+          string,
+          { productId: string; variantId?: string; variantName?: string; oldQty: number; newQty: number }
+        >();
+
+        originalInvoice.items.forEach((it) => {
+          if (!it.productId || isServiceItem(it, currentProducts)) return;
+          const key = `${it.productId}::${it.variantId || ''}`;
+          const prev = keyMap.get(key) || {
+            productId: it.productId,
+            variantId: it.variantId,
+            variantName: it.variantName,
+            oldQty: 0,
+            newQty: 0,
+          };
+          prev.oldQty += Number(it.quantity) || 0;
+          keyMap.set(key, prev);
+        });
+
+        updatedInvoice.items.forEach((it) => {
+          if (!it.productId || isServiceItem(it, currentProducts)) return;
+          const key = `${it.productId}::${it.variantId || ''}`;
+          const prev = keyMap.get(key) || {
+            productId: it.productId,
+            variantId: it.variantId,
+            variantName: it.variantName,
+            oldQty: 0,
+            newQty: 0,
+          };
+          prev.newQty += Number(it.quantity) || 0;
+          if (it.variantName) prev.variantName = it.variantName;
+          keyMap.set(key, prev);
+        });
+
+        keyMap.forEach((entry) => {
+          const diff = entry.newQty - entry.oldQty;
+          if (diff !== 0) {
+            const prod = currentProducts.find((p) => p.id === entry.productId);
+            const unit = prod?.unit || 'عدد';
+            applyItemStockDelta(
+              entry.productId,
+              entry.variantId,
+              entry.variantName,
+              diff,
+              diff > 0
+                ? `کسر بابت ویرایش فاکتور ${updatedInvoice.invoiceNumber} (افزایش ${diff} ${unit})`
+                : `برگشت به انبار بابت ویرایش فاکتور ${updatedInvoice.invoiceNumber} (کاهش ${Math.abs(diff)} ${unit})`
+            );
           }
         });
       } else if (originalInvoice.isProforma && !updatedInvoice.isProforma) {
-        // Changed to official invoice during edit: deduct all items
+        // Changed to official invoice during edit: deduct all physical items
         updatedInvoice.items.forEach((item) => {
-          const prodIndex = currentProducts.findIndex((p) => p.id === item.productId);
-          if (prodIndex !== -1) {
-            const prod = currentProducts[prodIndex];
-            const rawStock = (Number(prod.stock) || 0) - item.quantity;
-            const newStock = settings.allowNegativeStock ? rawStock : Math.max(0, rawStock);
-            currentProducts[prodIndex] = {
-              ...prod,
-              stock: newStock,
-              updatedAt: today,
-            };
-
-            newMovements.push({
-              id: `mov-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
-              productId: prod.id,
-              productName: prod.name,
-              type: 'sale',
-              quantity: -item.quantity,
-              remainingStock: newStock,
-              invoiceId: updatedInvoice.id,
-              invoiceNumber: updatedInvoice.invoiceNumber,
-              date: today,
-              note: `کسر بابت تبدیل و ثبت فاکتور رسمی در ویرایش سند (${updatedInvoice.invoiceNumber})`,
-            });
-          }
+          if (!item.productId || isServiceItem(item, currentProducts)) return;
+          applyItemStockDelta(
+            item.productId,
+            item.variantId,
+            item.variantName,
+            Number(item.quantity) || 0,
+            `کسر بابت تبدیل و ثبت فاکتور رسمی در ویرایش سند (${updatedInvoice.invoiceNumber})`
+          );
         });
       } else if (!originalInvoice.isProforma && updatedInvoice.isProforma) {
-        // Changed to proforma: restore all old items to stock
+        // Changed to proforma: restore all old physical items to stock
         originalInvoice.items.forEach((item) => {
-          const prodIndex = currentProducts.findIndex((p) => p.id === item.productId);
-          if (prodIndex !== -1) {
-            const prod = currentProducts[prodIndex];
-            const newStock = prod.stock + item.quantity;
-            currentProducts[prodIndex] = {
-              ...prod,
-              stock: newStock,
-              updatedAt: today,
-            };
-
-            newMovements.push({
-              id: `mov-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
-              productId: prod.id,
-              productName: prod.name,
-              type: 'return',
-              quantity: item.quantity,
-              remainingStock: newStock,
-              invoiceId: updatedInvoice.id,
-              invoiceNumber: updatedInvoice.invoiceNumber,
-              date: today,
-              note: `برگشت به انبار بابت تبدیل فاکتور به پیش‌فاکتور در ویرایش`,
-            });
-          }
+          if (!item.productId || isServiceItem(item, currentProducts)) return;
+          applyItemStockDelta(
+            item.productId,
+            item.variantId,
+            item.variantName,
+            -(Number(item.quantity) || 0),
+            `برگشت به انبار بابت تبدیل فاکتور به پیش‌فاکتور در ویرایش`
+          );
         });
       }
 
@@ -689,9 +718,12 @@ export default function App() {
 
     setEditingInvoice(null);
 
-    // ارسال خودکار فایل PDF فاکتور ویرایش‌شده به تلگرام در صورت فعال بودن
+    // ارسال خودکار فایل PDF فاکتور/پیش‌فاکتور ویرایش‌شده به تلگرام در صورت فعال بودن
     const liveSettings = StorageService.getSettings() || settings;
-    if (liveSettings.telegramBotEnabled && liveSettings.telegramAutoSendInvoice) {
+    const shouldAutoSendEdited = savedUpdatedInvoice.isProforma
+      ? Boolean(liveSettings.telegramBotEnabled && liveSettings.telegramAutoSendProforma)
+      : Boolean(liveSettings.telegramBotEnabled && liveSettings.telegramAutoSendInvoice);
+    if (shouldAutoSendEdited) {
       autoSendInvoicePdfToTelegram(savedUpdatedInvoice, liveSettings, {
         onStart: () => showToast('در حال ایجاد و ارسال فایل PDF فاکتور به تلگرام...'),
         onSuccess: (msg) => showToast(msg || '✈️ فایل PDF فاکتور ویرایش‌شده با موفقیت به تلگرام ارسال شد.'),
@@ -745,8 +777,14 @@ export default function App() {
     if (settings.autoDeductStock !== false && settings.allowNegativeStock === false) {
       const shortages: string[] = [];
       proformaInvoice.items.forEach((item) => {
+        if (!item.productId || isServiceItem(item, products)) return;
         const prod = products.find((p) => p.id === item.productId);
-        const currentStock = prod ? prod.stock : 0;
+        if (!prod) return;
+        const variant =
+          prod.hasVariants && item.variantId && Array.isArray(prod.variants)
+            ? prod.variants.find((v) => v.id === item.variantId)
+            : undefined;
+        const currentStock = variant ? Number(variant.stock) || 0 : Number(prod.stock) || 0;
         if (currentStock < item.quantity) {
           shortages.push(`کالای "${item.productName}": موجودی فعلی ${currentStock} ${item.unit}، تعداد فاکتور ${item.quantity} ${item.unit}`);
         }
@@ -764,14 +802,36 @@ export default function App() {
 
     if (settings.autoDeductStock !== false) {
       proformaInvoice.items.forEach((item) => {
+        if (!item.productId || isServiceItem(item, currentProducts)) return;
         const prodIndex = currentProducts.findIndex((p) => p.id === item.productId);
         if (prodIndex !== -1) {
           const prod = currentProducts[prodIndex];
+          const hasVariants = !!prod.hasVariants && Array.isArray(prod.variants) && prod.variants.length > 0;
+          let updatedVariants = hasVariants ? [...(prod.variants || [])] : undefined;
+          let variantLabel = '';
+
+          if (hasVariants && updatedVariants && item.variantId) {
+            updatedVariants = updatedVariants.map((v) => {
+              if (v.id === item.variantId) {
+                variantLabel = ` (${v.name})`;
+                const rawVarStock = (Number(v.stock) || 0) - item.quantity;
+                return { ...v, stock: settings.allowNegativeStock ? rawVarStock : Math.max(0, rawVarStock) };
+              }
+              return v;
+            });
+          }
+
           const rawStock = (Number(prod.stock) || 0) - item.quantity;
-          const newStock = settings.allowNegativeStock ? rawStock : Math.max(0, rawStock);
+          const newStock =
+            hasVariants && updatedVariants && updatedVariants.length > 0
+              ? updatedVariants.reduce((s, v) => s + (Number(v.stock) || 0), 0)
+              : settings.allowNegativeStock
+              ? rawStock
+              : Math.max(0, rawStock);
 
           currentProducts[prodIndex] = {
             ...prod,
+            variants: hasVariants ? updatedVariants : undefined,
             stock: newStock,
             updatedAt: today,
           };
@@ -779,14 +839,14 @@ export default function App() {
           newMovements.push({
             id: `mov-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
             productId: prod.id,
-            productName: prod.name,
+            productName: `${prod.name}${variantLabel}`,
             type: 'sale',
             quantity: -item.quantity,
             remainingStock: newStock,
             invoiceId: proformaInvoice.id,
             invoiceNumber: finalNumber,
             date: today,
-            note: `کسر بابت تبدیل پیش‌فاکتور ${proformaInvoice.invoiceNumber} به فاکتور رسمی ${finalNumber}`,
+            note: `کسر بابت تبدیل پیش‌فاکتور ${proformaInvoice.invoiceNumber} به فاکتور رسمی ${finalNumber}${variantLabel ? ` [تنوع: ${item.variantName || variantLabel.replace(/[()]/g, '')}]` : ''}`,
           });
         }
       });
@@ -939,13 +999,32 @@ export default function App() {
     const returnMovements: StockMovement[] = [];
 
     invoice.items.forEach((item) => {
+      if (!item.productId || isServiceItem(item, currentProducts)) return;
       const prodIndex = currentProducts.findIndex((p) => p.id === item.productId);
       if (prodIndex !== -1) {
         const prod = currentProducts[prodIndex];
-        const newStock = prod.stock + item.quantity;
+        const hasVariants = !!prod.hasVariants && Array.isArray(prod.variants) && prod.variants.length > 0;
+        let updatedVariants = hasVariants ? [...(prod.variants || [])] : undefined;
+        let variantLabel = '';
+
+        if (hasVariants && updatedVariants && item.variantId) {
+          updatedVariants = updatedVariants.map((v) => {
+            if (v.id === item.variantId) {
+              variantLabel = ` (${v.name})`;
+              return { ...v, stock: (Number(v.stock) || 0) + (Number(item.quantity) || 0) };
+            }
+            return v;
+          });
+        }
+
+        const newStock =
+          hasVariants && updatedVariants && updatedVariants.length > 0
+            ? updatedVariants.reduce((s, v) => s + (Number(v.stock) || 0), 0)
+            : (Number(prod.stock) || 0) + (Number(item.quantity) || 0);
 
         currentProducts[prodIndex] = {
           ...prod,
+          variants: hasVariants ? updatedVariants : undefined,
           stock: newStock,
           updatedAt: today,
         };
@@ -953,14 +1032,14 @@ export default function App() {
         returnMovements.push({
           id: `mov-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
           productId: prod.id,
-          productName: prod.name,
+          productName: `${prod.name}${variantLabel}`,
           type: 'return',
           quantity: item.quantity,
           remainingStock: newStock,
           invoiceId: invoice.id,
           invoiceNumber: invoice.invoiceNumber,
           date: today,
-          note: `برگشت به انبار بابت مرجوعی فاکتور ${invoice.invoiceNumber}`,
+          note: `برگشت به انبار بابت مرجوعی فاکتور ${invoice.invoiceNumber}${variantLabel ? ` [تنوع: ${item.variantName || variantLabel.replace(/[()]/g, '')}]` : ''}`,
         });
       }
     });
@@ -1808,6 +1887,25 @@ export default function App() {
 
     if (newProductsCreated && newProductsCreated.length > 0) {
       newProductsCreated.forEach((p) => StorageService.saveProduct(p));
+    }
+
+    // Update buyPrice / purchasePrice of existing physical products if a new positive buyPrice was entered
+    try {
+      const latestProducts = StorageService.getProducts();
+      newPurchaseInvoice.items.forEach((item) => {
+        if (item.isService || item.itemType === 'service' || !item.productId || (item.buyPrice || 0) <= 0) return;
+        const existingProd = latestProducts.find((p) => p.id === item.productId);
+        if (existingProd && existingProd.buyPrice !== item.buyPrice) {
+          StorageService.saveProduct({
+            ...existingProd,
+            buyPrice: item.buyPrice,
+            purchasePrice: item.buyPrice,
+            updatedAt: getCurrentJalaliDate(),
+          });
+        }
+      });
+    } catch (e) {
+      console.warn('Could not sync product buyPrice from purchase invoice:', e);
     }
 
     // If edited to service-only and previously had an inbound receipt, remove old receipt
